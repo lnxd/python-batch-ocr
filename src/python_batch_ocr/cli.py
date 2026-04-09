@@ -4,7 +4,9 @@ import argparse
 import base64
 import json
 import os
+import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import threading
@@ -16,13 +18,78 @@ from typing import Any, Iterable
 import pypdfium2 as pdfium
 import requests
 import yaml
-from PIL import Image, ImageSequence
+from PIL import Image, ImageSequence, UnidentifiedImageError
 
 PROMPTS = {
     "text": "Text Recognition:",
     "table": "Table Recognition:",
     "figure": "Figure Recognition:",
 }
+
+SUPPORTED_EXTENSIONS = {
+    # documents / vector
+    ".pdf",
+    ".svg",
+    ".svgz",
+    ".eps",
+    ".ps",
+    ".ai",
+    ".wmf",
+    ".emf",
+    # raster
+    ".png",
+    ".apng",
+    ".jpg",
+    ".jpeg",
+    ".jpe",
+    ".jfif",
+    ".gif",
+    ".bmp",
+    ".dib",
+    ".tif",
+    ".tiff",
+    ".webp",
+    ".avif",
+    ".heic",
+    ".heif",
+    ".jp2",
+    ".j2k",
+    ".jpf",
+    ".jpx",
+    ".jpm",
+    ".mj2",
+    ".ppm",
+    ".pgm",
+    ".pbm",
+    ".pnm",
+    ".tga",
+    ".dds",
+    ".ico",
+    ".icns",
+    ".hdr",
+    ".exr",
+}
+
+VECTOR_EXTENSIONS = {".svg", ".svgz", ".eps", ".ps", ".ai", ".wmf", ".emf"}
+
+
+def vector_dependency_help(include_cairosvg: bool) -> str:
+    lines = [
+        "Vector conversion dependency missing.",
+        "Install ImageMagick (recommended fallback converter):",
+        "- macOS (Homebrew): brew install imagemagick",
+        "- Linux (Debian/Ubuntu): sudo apt-get update && sudo apt-get install -y imagemagick",
+    ]
+    if include_cairosvg:
+        lines.extend(
+            [
+                "Optional SVG-native path (for .svg/.svgz):",
+                "- Install cairo libs then cairosvg:",
+                "  - macOS: brew install cairo && uv pip install cairosvg",
+                "  - Linux (Debian/Ubuntu): sudo apt-get install -y libcairo2 && uv pip install cairosvg",
+            ]
+        )
+    return "\n".join(lines)
 
 
 @dataclass
@@ -67,22 +134,77 @@ def image_to_png_pages(image_path: Path, out_dir: Path) -> list[PageImage]:
         frame_count = getattr(image, "n_frames", 1)
         if frame_count <= 1:
             png_path = _to_png_path(out_dir, 1)
-            image.convert("RGB").save(png_path, format="PNG")
+            if image_path.suffix.lower() == ".png":
+                shutil.copy2(image_path, png_path)
+            else:
+                image.convert("RGBA").save(png_path, format="PNG")
             pages.append(PageImage(index=1, source_label="image 1", png_path=png_path))
             return pages
 
         for i, frame in enumerate(ImageSequence.Iterator(image), start=1):
             png_path = _to_png_path(out_dir, i)
-            frame.convert("RGB").save(png_path, format="PNG")
+            frame.convert("RGBA").save(png_path, format="PNG")
             pages.append(PageImage(index=i, source_label=f"frame {i}", png_path=png_path))
 
+    return pages
+
+
+def _list_extracted_pngs(out_dir: Path) -> list[Path]:
+    return sorted(out_dir.glob("page_*.png"))
+
+
+def _convert_svg_to_png(image_path: Path, out_dir: Path) -> list[PageImage]:
+    try:
+        from cairosvg import svg2png  # optional dependency
+    except Exception as exc:
+        raise RuntimeError(f"cairosvg unavailable: {exc}") from exc
+    png_path = _to_png_path(out_dir, 1)
+    svg2png(url=str(image_path), write_to=str(png_path))
+    return [PageImage(index=1, source_label="image 1", png_path=png_path)]
+
+
+def _convert_with_imagemagick(image_path: Path, out_dir: Path) -> list[PageImage]:
+    magick_bin = shutil.which("magick")
+    if magick_bin:
+        cmd = [magick_bin, str(image_path), "-coalesce", str(out_dir / "page_%04d.png")]
+    else:
+        convert_bin = shutil.which("convert")
+        if not convert_bin:
+            include_cairosvg = image_path.suffix.lower() in {".svg", ".svgz"}
+            raise RuntimeError(vector_dependency_help(include_cairosvg=include_cairosvg))
+        cmd = [convert_bin, str(image_path), "-coalesce", str(out_dir / "page_%04d.png")]
+
+    subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    files = _list_extracted_pngs(out_dir)
+    if not files:
+        raise RuntimeError("ImageMagick conversion produced no PNG pages.")
+
+    pages: list[PageImage] = []
+    for i, file_path in enumerate(files, start=1):
+        pages.append(PageImage(index=i, source_label=f"frame {i}", png_path=file_path))
     return pages
 
 
 def extract_pages_to_png(input_path: Path, out_dir: Path) -> list[PageImage]:
     if input_path.suffix.lower() == ".pdf":
         return pdf_to_png_pages(input_path, out_dir)
-    return image_to_png_pages(input_path, out_dir)
+    suffix = input_path.suffix.lower()
+    if suffix in {".svg", ".svgz"}:
+        try:
+            return _convert_svg_to_png(input_path, out_dir)
+        except Exception:
+            try:
+                return _convert_with_imagemagick(input_path, out_dir)
+            except RuntimeError as exc:
+                raise RuntimeError(f"{exc}") from exc
+
+    try:
+        return image_to_png_pages(input_path, out_dir)
+    except (UnidentifiedImageError, OSError):
+        # Fallback for formats Pillow can't decode but external converters can.
+        if suffix in VECTOR_EXTENSIONS and shutil.which("magick") is None and shutil.which("convert") is None:
+            raise RuntimeError(vector_dependency_help(include_cairosvg=suffix in {".svg", ".svgz"}))
+        return _convert_with_imagemagick(input_path, out_dir)
 
 
 def encode_png_base64(path: Path) -> str:
@@ -154,7 +276,7 @@ def ocr_one_page(
     return OcrResult(content=content.strip(), input_tokens=input_tokens, output_tokens=output_tokens)
 
 
-def build_markdown(page_results: Iterable[tuple[PageImage, str]], source_file: Path, model: str, prompt: str) -> str:
+def build_markdown(page_results: Iterable[tuple[PageImage, str]]) -> str:
     lines: list[str] = []
 
     for page, content in page_results:
@@ -172,7 +294,8 @@ def parse_args(argv: list[str]) -> tuple[argparse.Namespace, set[str]]:
         description="Convert PDF/images into per-page PNGs, OCR each page with GLM/Ollama-compatible chat API, and write one Markdown file.",
     )
     parser.add_argument("--config", type=Path, default=Path("~/.lnxd/batch-ocr.yaml"), help="YAML config path (default: ~/.lnxd/batch-ocr.yaml)")
-    parser.add_argument("input", type=Path, help="Path to PDF or image (supports multi-frame images where Pillow can decode frames)")
+    parser.add_argument("input", nargs="?", type=Path, help="Path to PDF/image")
+    parser.add_argument("-i", "--input", dest="input_opt", type=Path, default=None, help="Path to PDF/image (alias for positional input)")
     parser.add_argument("-o", "--output", type=Path, default=None, help="Output markdown path (default: <input-stem>.md)")
     parser.add_argument("--model", default=None, help="Model name/tag")
     parser.add_argument("--endpoint", default=None, help="Base URL, e.g. http://127.0.0.1:11434")
@@ -190,6 +313,23 @@ def parse_args(argv: list[str]) -> tuple[argparse.Namespace, set[str]]:
     args = parser.parse_args(argv)
     provided = {opt for opt in vars(args).keys() if f"--{opt.replace('_', '-')}" in argv}
     return args, provided
+
+
+def resolve_input_path(args: argparse.Namespace) -> Path:
+    input_candidate = args.input_opt or args.input
+    if input_candidate is None:
+        raise ValueError("No input file provided. Use positional INPUT or -i/--input.")
+    return input_candidate.expanduser().resolve()
+
+
+def validate_supported_extension(input_path: Path) -> None:
+    suffix = input_path.suffix.lower()
+    if suffix not in SUPPORTED_EXTENSIONS:
+        supported = ", ".join(sorted(SUPPORTED_EXTENSIONS))
+        raise ValueError(
+            f"Unsupported input extension: '{input_path.suffix or '(none)'}'. "
+            f"Supported extensions: {supported}"
+        )
 
 
 def load_yaml_config(path: Path) -> dict[str, Any]:
@@ -240,9 +380,19 @@ def main(argv: list[str] | None = None) -> int:
     args, provided = parse_args(argv or sys.argv[1:])
     settings = merged_settings(args, provided)
 
-    input_path: Path = args.input.expanduser().resolve()
+    try:
+        input_path = resolve_input_path(args)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
     if not input_path.exists():
         print(f"error: input not found: {input_path}", file=sys.stderr)
+        return 2
+    try:
+        validate_supported_extension(input_path)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
         return 2
 
     output_path: Path = (args.output or input_path.with_suffix(".md")).expanduser().resolve()
@@ -271,7 +421,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if verbose:
             print(f"[info] extracting pages from: {input_path}")
-        pages = extract_pages_to_png(input_path, pages_dir)
+        try:
+            pages = extract_pages_to_png(input_path, pages_dir)
+        except Exception as exc:  # noqa: BLE001
+            print(f"error: failed to convert input to PNG pages: {exc}", file=sys.stderr)
+            return 3
         if not pages:
             print("error: no pages/frames extracted", file=sys.stderr)
             return 3
@@ -340,7 +494,7 @@ def main(argv: list[str] | None = None) -> int:
 
             results.append((page, ocr_result.content))
 
-        markdown = build_markdown(results, input_path, model, prompt)
+        markdown = build_markdown(results)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_text(markdown, encoding="utf-8")
         print(f"wrote markdown: {output_path}")
