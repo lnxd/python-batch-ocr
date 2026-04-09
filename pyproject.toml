@@ -1,0 +1,21 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "python-batch-ocr"
+version = "0.1.0"
+description = "Batch OCR from PDF/images with Ollama GLM-OCR, outputting a single Markdown file"
+requires-python = ">=3.10"
+dependencies = [
+  "Pillow>=10.0.0",
+  "PyYAML>=6.0.0",
+  "pypdfium2>=4.30.0",
+  "requests>=2.31.0",
+]
+
+[project.scripts]
+batch-ocr = "python_batch_ocr.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/python_batch_ocr"]
