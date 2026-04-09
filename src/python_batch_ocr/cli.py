@@ -29,6 +29,13 @@ class PageImage:
     png_path: Path
 
 
+@dataclass
+class OcrResult:
+    content: str
+    input_tokens: int | None
+    output_tokens: int | None
+
+
 def _to_png_path(dir_path: Path, index: int) -> Path:
     return dir_path / f"page_{index:04d}.png"
 
@@ -91,7 +98,7 @@ def ocr_one_page(
     system_prompt: str | None,
     page_png: Path,
     timeout_seconds: int,
-) -> str:
+) -> OcrResult:
     messages: list[dict[str, Any]] = []
     if system_prompt:
         messages.append({"role": "system", "content": system_prompt})
@@ -125,7 +132,23 @@ def ocr_one_page(
     content = message.get("content")
     if not isinstance(content, str) or not content.strip():
         raise RuntimeError(f"Unexpected API response shape: {json.dumps(body)[:600]}")
-    return content.strip()
+
+    # Ollama /api/chat: prompt_eval_count + eval_count.
+    # OpenAI-compatible responses may expose usage.prompt_tokens/completion_tokens.
+    input_tokens = body.get("prompt_eval_count")
+    output_tokens = body.get("eval_count")
+    usage = body.get("usage") if isinstance(body.get("usage"), dict) else {}
+    if input_tokens is None:
+        input_tokens = usage.get("prompt_tokens")
+    if output_tokens is None:
+        output_tokens = usage.get("completion_tokens")
+
+    if not isinstance(input_tokens, int):
+        input_tokens = None
+    if not isinstance(output_tokens, int):
+        output_tokens = None
+
+    return OcrResult(content=content.strip(), input_tokens=input_tokens, output_tokens=output_tokens)
 
 
 def build_markdown(page_results: Iterable[tuple[PageImage, str]], source_file: Path, model: str, prompt: str) -> str:
@@ -256,14 +279,19 @@ def main(argv: list[str] | None = None) -> int:
             return 3
 
         if verbose:
-            print(f"[info] extracted {len(pages)} page(s) to {pages_dir}")
+            print(f"[info] spliced into {len(pages)} page(s)/frame(s)")
+            print(f"[info] extracted page PNGs to {pages_dir}")
 
         results: list[tuple[PageImage, str]] = []
+        total_input_tokens = 0
+        total_output_tokens = 0
+        has_any_input_tokens = False
+        has_any_output_tokens = False
         for page in pages:
             if verbose:
-                print(f"[info] OCR {page.source_label} using {model}")
+                print(f"[info] OCR {page.source_label} ({page.index}/{len(pages)}) using {model}")
             try:
-                text = ocr_one_page(
+                ocr_result = ocr_one_page(
                     endpoint=endpoint,
                     api_path=api_path,
                     api_token=api_token,
@@ -278,13 +306,40 @@ def main(argv: list[str] | None = None) -> int:
                 if not continue_on_error:
                     print(f"error: OCR failed on {page.source_label}: {exc}", file=sys.stderr)
                     return 4
-                text = f"**OCR error on {page.source_label}:** `{exc}`"
-            results.append((page, text))
+                results.append((page, f"**OCR error on {page.source_label}:** `{exc}`"))
+                continue
+
+            page_input = ocr_result.input_tokens
+            page_output = ocr_result.output_tokens
+            if page_input is not None:
+                total_input_tokens += page_input
+                has_any_input_tokens = True
+            if page_output is not None:
+                total_output_tokens += page_output
+                has_any_output_tokens = True
+
+            if verbose:
+                page_input_display = str(page_input) if page_input is not None else "n/a"
+                page_output_display = str(page_output) if page_output is not None else "n/a"
+                total_input_display = str(total_input_tokens) if has_any_input_tokens else "n/a"
+                total_output_display = str(total_output_tokens) if has_any_output_tokens else "n/a"
+                print(
+                    "[info] tokens "
+                    f"page_in={page_input_display} page_out={page_output_display} "
+                    f"total_in={total_input_display} total_out={total_output_display}"
+                )
+
+            results.append((page, ocr_result.content))
 
         markdown = build_markdown(results, input_path, model, prompt)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_text(markdown, encoding="utf-8")
         print(f"wrote markdown: {output_path}")
+
+        if verbose:
+            total_input_display = str(total_input_tokens) if has_any_input_tokens else "n/a"
+            total_output_display = str(total_output_tokens) if has_any_output_tokens else "n/a"
+            print(f"[info] final token tally input={total_input_display} output={total_output_display}")
 
         if settings["pages_dir"]:
             print(f"kept page PNGs: {pages_dir}")
