@@ -19,3 +19,9 @@ batch-ocr = "python_batch_ocr.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/python_batch_ocr"]
+
+[tool.black]
+line-length = 88
+target-version = ["py313"]
+required-version = "25"
+preview = true
