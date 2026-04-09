@@ -414,6 +414,15 @@ def parse_args(argv: list[str]) -> tuple[argparse.Namespace, set[str]]:
         help="When INPUT is a directory, recurse into subdirectories",
     )
     parser.add_argument(
+        "-e",
+        "--extensions",
+        default=None,
+        help=(
+            "Directory mode only. Comma-separated extension filter, e.g. "
+            "'pdf,png' or '.pdf,.png'. Case-insensitive."
+        ),
+    )
+    parser.add_argument(
         "-d",
         "--dry-run",
         action="store_true",
@@ -458,6 +467,33 @@ def validate_supported_extension(input_path: Path) -> None:
     )
 
 
+def parse_extension_filter(raw: str | None) -> set[str] | None:
+    if raw is None:
+        return None
+    parts = [p.strip().lower() for p in raw.split(",")]
+    normalized: set[str] = set()
+    invalid: list[str] = []
+    for part in parts:
+        if not part:
+            continue
+        ext = part if part.startswith(".") else f".{part}"
+        if ext in SUPPORTED_EXTENSIONS:
+            normalized.add(ext)
+        else:
+            invalid.append(part)
+
+    if invalid:
+        supported = ", ".join(sorted(SUPPORTED_EXTENSIONS))
+        bad = ", ".join(invalid)
+        raise ValueError(
+            f"Unsupported value(s) in --extensions: {bad}. "
+            f"Supported extensions: {supported}"
+        )
+    if not normalized:
+        raise ValueError("--extensions did not include any usable extension values")
+    return normalized
+
+
 def load_yaml_config(path: Path) -> dict[str, Any]:
     resolved = path.expanduser()
     if not resolved.exists():
@@ -484,6 +520,7 @@ def merged_settings(args: argparse.Namespace, provided: set[str]) -> dict[str, A
         "pages_dir": None,
         "recurse": False,
         "dry_run": False,
+        "extensions": None,
         "continue_on_error": False,
         "verbose": False,
     }
@@ -704,6 +741,11 @@ def main(argv: list[str] | None = None) -> int:
     continue_on_error = bool(settings["continue_on_error"])
     recurse = bool(settings["recurse"])
     dry_run = bool(settings["dry_run"])
+    try:
+        extension_filter = parse_extension_filter(settings["extensions"])
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     configured_pages_dir = (
         Path(settings["pages_dir"]).expanduser().resolve()
         if settings["pages_dir"]
@@ -719,6 +761,10 @@ def main(argv: list[str] | None = None) -> int:
         output_path: Path = (
             (args.output or input_path.with_suffix(".md")).expanduser().resolve()
         )
+        if extension_filter is not None and verbose:
+            print(
+                "[info] --extensions is directory-only; ignoring for single-file input"
+            )
         if dry_run:
             ext = input_path.suffix.lower()
             print(f"[would-process] {input_path} -> {output_path}")
@@ -775,6 +821,12 @@ def main(argv: list[str] | None = None) -> int:
         if src.suffix.lower() == ".md":
             if dry_run or verbose:
                 print(f"[skip] markdown source file: {src}")
+            continue
+
+        if extension_filter is not None and src.suffix.lower() not in extension_filter:
+            skipped_unsupported += 1
+            if dry_run or verbose:
+                print(f"[skip] extension filtered out: {src}")
             continue
 
         if not is_supported_extension(src):
