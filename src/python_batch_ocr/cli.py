@@ -307,6 +307,7 @@ def parse_args(argv: list[str]) -> tuple[argparse.Namespace, set[str]]:
     parser.add_argument("--system-prompt", default=None, help="Optional system prompt")
     parser.add_argument("--timeout", type=int, default=None, help="Per-page request timeout seconds")
     parser.add_argument("--pages-dir", type=Path, default=None, help="Keep extracted PNG pages in this directory (default: temporary dir removed after run)")
+    parser.add_argument("-r", "--recurse", action="store_true", help="When INPUT is a directory, recurse into subdirectories")
     parser.add_argument("--continue-on-error", action="store_true", help="Continue processing remaining pages if one page fails")
     parser.add_argument("-v", "--verbose", action="store_true", help="Verbose progress logs")
 
@@ -318,18 +319,22 @@ def parse_args(argv: list[str]) -> tuple[argparse.Namespace, set[str]]:
 def resolve_input_path(args: argparse.Namespace) -> Path:
     input_candidate = args.input_opt or args.input
     if input_candidate is None:
-        raise ValueError("No input file provided. Use positional INPUT or -i/--input.")
+        raise ValueError("No input provided. Use positional INPUT or -i/--input.")
     return input_candidate.expanduser().resolve()
 
 
+def is_supported_extension(path: Path) -> bool:
+    return path.suffix.lower() in SUPPORTED_EXTENSIONS
+
+
 def validate_supported_extension(input_path: Path) -> None:
-    suffix = input_path.suffix.lower()
-    if suffix not in SUPPORTED_EXTENSIONS:
-        supported = ", ".join(sorted(SUPPORTED_EXTENSIONS))
-        raise ValueError(
-            f"Unsupported input extension: '{input_path.suffix or '(none)'}'. "
-            f"Supported extensions: {supported}"
-        )
+    if is_supported_extension(input_path):
+        return
+    supported = ", ".join(sorted(SUPPORTED_EXTENSIONS))
+    raise ValueError(
+        f"Unsupported input extension: '{input_path.suffix or '(none)'}'. "
+        f"Supported extensions: {supported}"
+    )
 
 
 def load_yaml_config(path: Path) -> dict[str, Any]:
@@ -356,6 +361,7 @@ def merged_settings(args: argparse.Namespace, provided: set[str]) -> dict[str, A
         "system_prompt": None,
         "timeout": 240,
         "pages_dir": None,
+        "recurse": False,
         "continue_on_error": False,
         "verbose": False,
     }
@@ -372,57 +378,42 @@ def merged_settings(args: argparse.Namespace, provided: set[str]) -> dict[str, A
         settings["verbose"] = True
     if args.pages_dir is not None:
         settings["pages_dir"] = args.pages_dir
+    if args.recurse:
+        settings["recurse"] = True
 
     return settings
 
 
-def main(argv: list[str] | None = None) -> int:
-    args, provided = parse_args(argv or sys.argv[1:])
-    settings = merged_settings(args, provided)
-
-    try:
-        input_path = resolve_input_path(args)
-    except ValueError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 2
-
-    if not input_path.exists():
-        print(f"error: input not found: {input_path}", file=sys.stderr)
-        return 2
-    try:
-        validate_supported_extension(input_path)
-    except ValueError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 2
-
-    output_path: Path = (args.output or input_path.with_suffix(".md")).expanduser().resolve()
-
-    mode = str(settings["mode"])
-    prompt = str(settings["prompt"]) if settings["prompt"] else PROMPTS[mode]
-    model = str(settings["model"])
-    endpoint = str(settings["endpoint"])
-    api_path = str(settings["api_path"])
-    api_token = str(settings["api_token"]) if settings["api_token"] else None
-    token_header = str(settings["token_header"])
-    system_prompt = str(settings["system_prompt"]) if settings["system_prompt"] else None
-    timeout = int(settings["timeout"])
-    verbose = bool(settings["verbose"])
-    continue_on_error = bool(settings["continue_on_error"])
-
+def process_one_file(
+    *,
+    input_path: Path,
+    output_path: Path,
+    model: str,
+    prompt: str,
+    endpoint: str,
+    api_path: str,
+    api_token: str | None,
+    token_header: str,
+    system_prompt: str | None,
+    timeout: int,
+    verbose: bool,
+    continue_on_error: bool,
+    pages_dir: Path | None,
+) -> int:
     temp_dir: tempfile.TemporaryDirectory[str] | None = None
-    pages_dir: Path
-    if settings["pages_dir"]:
-        pages_dir = Path(settings["pages_dir"]).expanduser().resolve()
-        pages_dir.mkdir(parents=True, exist_ok=True)
+    local_pages_dir: Path
+    if pages_dir:
+        local_pages_dir = pages_dir.expanduser().resolve()
+        local_pages_dir.mkdir(parents=True, exist_ok=True)
     else:
         temp_dir = tempfile.TemporaryDirectory(prefix="batch-ocr-pages-")
-        pages_dir = Path(temp_dir.name)
+        local_pages_dir = Path(temp_dir.name)
 
     try:
         if verbose:
             print(f"[info] extracting pages from: {input_path}")
         try:
-            pages = extract_pages_to_png(input_path, pages_dir)
+            pages = extract_pages_to_png(input_path, local_pages_dir)
         except Exception as exc:  # noqa: BLE001
             print(f"error: failed to convert input to PNG pages: {exc}", file=sys.stderr)
             return 3
@@ -432,7 +423,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if verbose:
             print(f"[info] spliced into {len(pages)} page(s)/frame(s)")
-            print(f"[info] extracted page PNGs to {pages_dir}")
+            print(f"[info] extracted page PNGs to {local_pages_dir}")
 
         results: list[tuple[PageImage, str]] = []
         total_input_tokens = 0
@@ -510,14 +501,138 @@ def main(argv: list[str] | None = None) -> int:
                 f"avg_tps={avg_tps_display}"
             )
 
-        if settings["pages_dir"]:
-            print(f"kept page PNGs: {pages_dir}")
+        if pages_dir:
+            print(f"kept page PNGs: {local_pages_dir}")
 
     finally:
         if temp_dir is not None:
             temp_dir.cleanup()
 
     return 0
+
+
+def iter_input_files(root: Path, recurse: bool) -> Iterable[Path]:
+    if recurse:
+        yield from (p for p in sorted(root.rglob("*")) if p.is_file())
+    else:
+        yield from (p for p in sorted(root.iterdir()) if p.is_file())
+
+
+def main(argv: list[str] | None = None) -> int:
+    args, provided = parse_args(argv or sys.argv[1:])
+    settings = merged_settings(args, provided)
+
+    try:
+        input_path = resolve_input_path(args)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    if not input_path.exists():
+        print(f"error: input not found: {input_path}", file=sys.stderr)
+        return 2
+
+    prompt = str(settings["prompt"]) if settings["prompt"] else PROMPTS[str(settings["mode"])]
+    model = str(settings["model"])
+    endpoint = str(settings["endpoint"])
+    api_path = str(settings["api_path"])
+    api_token = str(settings["api_token"]) if settings["api_token"] else None
+    token_header = str(settings["token_header"])
+    system_prompt = str(settings["system_prompt"]) if settings["system_prompt"] else None
+    timeout = int(settings["timeout"])
+    verbose = bool(settings["verbose"])
+    continue_on_error = bool(settings["continue_on_error"])
+    recurse = bool(settings["recurse"])
+    configured_pages_dir = Path(settings["pages_dir"]).expanduser().resolve() if settings["pages_dir"] else None
+
+    if input_path.is_file():
+        try:
+            validate_supported_extension(input_path)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        output_path: Path = (args.output or input_path.with_suffix(".md")).expanduser().resolve()
+        return process_one_file(
+            input_path=input_path,
+            output_path=output_path,
+            model=model,
+            prompt=prompt,
+            endpoint=endpoint,
+            api_path=api_path,
+            api_token=api_token,
+            token_header=token_header,
+            system_prompt=system_prompt,
+            timeout=timeout,
+            verbose=verbose,
+            continue_on_error=continue_on_error,
+            pages_dir=configured_pages_dir,
+        )
+
+    if not input_path.is_dir():
+        print(f"error: input path is neither file nor directory: {input_path}", file=sys.stderr)
+        return 2
+
+    if args.output is not None:
+        print("error: --output/-o is only valid when INPUT is a single file", file=sys.stderr)
+        return 2
+
+    candidates = list(iter_input_files(input_path, recurse=recurse))
+    generated = 0
+    skipped_existing = 0
+    skipped_unsupported = 0
+    failed = 0
+
+    for src in candidates:
+        if src.suffix.lower() == ".md":
+            if verbose:
+                print(f"[skip] markdown source file: {src}")
+            continue
+
+        if not is_supported_extension(src):
+            skipped_unsupported += 1
+            if verbose:
+                print(f"[skip] unsupported extension: {src}")
+            continue
+
+        out_md = src.with_suffix(".md")
+        if out_md.exists():
+            skipped_existing += 1
+            if verbose:
+                print(f"[skip] markdown exists: {out_md}")
+            continue
+
+        file_pages_dir: Path | None = None
+        if configured_pages_dir is not None:
+            rel = src.relative_to(input_path)
+            file_pages_dir = configured_pages_dir / rel.parent / rel.stem
+
+        exit_code = process_one_file(
+            input_path=src,
+            output_path=out_md,
+            model=model,
+            prompt=prompt,
+            endpoint=endpoint,
+            api_path=api_path,
+            api_token=api_token,
+            token_header=token_header,
+            system_prompt=system_prompt,
+            timeout=timeout,
+            verbose=verbose,
+            continue_on_error=continue_on_error,
+            pages_dir=file_pages_dir,
+        )
+        if exit_code == 0:
+            generated += 1
+        else:
+            failed += 1
+            if verbose:
+                print(f"[skip] failed processing {src} (exit={exit_code})")
+
+    print(
+        f"done: generated={generated} skipped_existing={skipped_existing} "
+        f"skipped_unsupported={skipped_unsupported} failed={failed}"
+    )
+    return 0 if failed == 0 else 5
 
 
 def _silent_interrupt_exit() -> None:
