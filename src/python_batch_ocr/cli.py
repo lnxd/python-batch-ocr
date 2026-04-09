@@ -326,6 +326,10 @@ def build_markdown(page_results: Iterable[tuple[PageImage, str]]) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+def generated_markdown_path(src: Path) -> Path:
+    return src.with_name(f"{src.stem}-ocr.md")
+
+
 def _action_present_in_argv(action: argparse.Action, argv: list[str]) -> bool:
     for opt in action.option_strings:
         if opt.startswith("--"):
@@ -374,7 +378,7 @@ def parse_args(argv: list[str]) -> tuple[argparse.Namespace, set[str]]:
         "--output",
         type=Path,
         default=None,
-        help="Output markdown path (default: <input-stem>.md)",
+        help="Output markdown path (default: <input-stem>-ocr.md)",
     )
     parser.add_argument("--model", default=None, help="Model name/tag")
     parser.add_argument(
@@ -702,8 +706,8 @@ def iter_input_files(root: Path, recurse: bool) -> Iterable[Path]:
 
 def find_existing_markdown_output(src: Path) -> Path | None:
     candidates = [
+        generated_markdown_path(src),
         src.with_suffix(".md"),
-        src.with_name(f"{src.stem}-ocr.md"),
         src.with_name(f"{src.stem}-ocr-en.md"),
     ]
     for candidate in candidates:
@@ -783,7 +787,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 2
         output_path: Path = (
-            (args.output or input_path.with_suffix(".md")).expanduser().resolve()
+            (args.output or generated_markdown_path(input_path)).expanduser().resolve()
         )
         if extension_filter is not None and verbose:
             print(
@@ -864,7 +868,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"[skip] unsupported extension: {src}")
             continue
 
-        out_md = src.with_suffix(".md")
+        out_md = generated_markdown_path(src)
         existing_md = find_existing_markdown_output(src)
         if existing_md is not None:
             skipped_existing += 1
