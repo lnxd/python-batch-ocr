@@ -645,6 +645,18 @@ def iter_input_files(root: Path, recurse: bool) -> Iterable[Path]:
         yield from (p for p in sorted(root.iterdir()) if p.is_file())
 
 
+def find_existing_markdown_output(src: Path) -> Path | None:
+    candidates = [
+        src.with_suffix(".md"),
+        src.with_name(f"{src.stem}-ocr.md"),
+        src.with_name(f"{src.stem}-ocr-en.md"),
+    ]
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     args, provided = parse_args(argv or sys.argv[1:])
     settings = merged_settings(args, provided)
@@ -740,10 +752,11 @@ def main(argv: list[str] | None = None) -> int:
             continue
 
         out_md = src.with_suffix(".md")
-        if out_md.exists():
+        existing_md = find_existing_markdown_output(src)
+        if existing_md is not None:
             skipped_existing += 1
             if verbose:
-                print(f"[skip] markdown exists: {out_md}")
+                print(f"[skip] markdown exists: {existing_md}")
             continue
 
         file_pages_dir: Path | None = None
