@@ -414,6 +414,12 @@ def parse_args(argv: list[str]) -> tuple[argparse.Namespace, set[str]]:
         help="When INPUT is a directory, recurse into subdirectories",
     )
     parser.add_argument(
+        "-d",
+        "--dry-run",
+        action="store_true",
+        help="Plan-only mode: no file writes, no page splits, no OCR calls",
+    )
+    parser.add_argument(
         "--continue-on-error",
         action="store_true",
         help="Continue processing remaining pages if one page fails",
@@ -477,6 +483,7 @@ def merged_settings(args: argparse.Namespace, provided: set[str]) -> dict[str, A
         "timeout": 240,
         "pages_dir": None,
         "recurse": False,
+        "dry_run": False,
         "continue_on_error": False,
         "verbose": False,
     }
@@ -657,6 +664,14 @@ def find_existing_markdown_output(src: Path) -> Path | None:
     return None
 
 
+def estimate_pdf_pages(path: Path) -> int:
+    doc = pdfium.PdfDocument(str(path))
+    try:
+        return len(doc)
+    finally:
+        doc.close()
+
+
 def main(argv: list[str] | None = None) -> int:
     args, provided = parse_args(argv or sys.argv[1:])
     settings = merged_settings(args, provided)
@@ -688,6 +703,7 @@ def main(argv: list[str] | None = None) -> int:
     verbose = bool(settings["verbose"])
     continue_on_error = bool(settings["continue_on_error"])
     recurse = bool(settings["recurse"])
+    dry_run = bool(settings["dry_run"])
     configured_pages_dir = (
         Path(settings["pages_dir"]).expanduser().resolve()
         if settings["pages_dir"]
@@ -703,6 +719,20 @@ def main(argv: list[str] | None = None) -> int:
         output_path: Path = (
             (args.output or input_path.with_suffix(".md")).expanduser().resolve()
         )
+        if dry_run:
+            ext = input_path.suffix.lower()
+            print(f"[would-process] {input_path} -> {output_path}")
+            print("Would process:")
+            print("Total files: 1")
+            print(f"{ext}: 1")
+            if ext == ".pdf":
+                try:
+                    print(f".pdf pages: {estimate_pdf_pages(input_path)}")
+                except Exception as exc:  # noqa: BLE001
+                    print(
+                        f"[warn] failed to estimate PDF pages for {input_path}: {exc}"
+                    )
+            return 0
         return process_one_file(
             input_path=input_path,
             output_path=output_path,
@@ -738,16 +768,18 @@ def main(argv: list[str] | None = None) -> int:
     skipped_existing = 0
     skipped_unsupported = 0
     failed = 0
+    ext_counts: dict[str, int] = {}
+    pdf_pages_total = 0
 
     for src in candidates:
         if src.suffix.lower() == ".md":
-            if verbose:
+            if dry_run or verbose:
                 print(f"[skip] markdown source file: {src}")
             continue
 
         if not is_supported_extension(src):
             skipped_unsupported += 1
-            if verbose:
+            if dry_run or verbose:
                 print(f"[skip] unsupported extension: {src}")
             continue
 
@@ -755,8 +787,19 @@ def main(argv: list[str] | None = None) -> int:
         existing_md = find_existing_markdown_output(src)
         if existing_md is not None:
             skipped_existing += 1
-            if verbose:
+            if dry_run or verbose:
                 print(f"[skip] markdown exists: {existing_md}")
+            continue
+
+        if dry_run:
+            ext = src.suffix.lower()
+            ext_counts[ext] = ext_counts.get(ext, 0) + 1
+            print(f"[would-process] {src} -> {out_md}")
+            if ext == ".pdf":
+                try:
+                    pdf_pages_total += estimate_pdf_pages(src)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[warn] failed to estimate PDF pages for {src}: {exc}")
             continue
 
         file_pages_dir: Path | None = None
@@ -785,6 +828,21 @@ def main(argv: list[str] | None = None) -> int:
             failed += 1
             if verbose:
                 print(f"[skip] failed processing {src} (exit={exit_code})")
+
+    if dry_run:
+        total_would_process = sum(ext_counts.values())
+        print("Would process:")
+        print(f"Total files: {total_would_process}")
+        for ext in sorted(ext_counts.keys()):
+            if ext_counts[ext] > 0:
+                print(f"{ext}: {ext_counts[ext]}")
+        if pdf_pages_total > 0:
+            print(f".pdf pages: {pdf_pages_total}")
+        print(
+            f"Dry-run summary: skipped_existing={skipped_existing} "
+            f"skipped_unsupported={skipped_unsupported}"
+        )
+        return 0
 
     print(
         f"done: generated={generated} skipped_existing={skipped_existing} "
