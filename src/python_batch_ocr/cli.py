@@ -156,11 +156,6 @@ def ocr_one_page(
 
 def build_markdown(page_results: Iterable[tuple[PageImage, str]], source_file: Path, model: str, prompt: str) -> str:
     lines: list[str] = []
-    lines.append(f"# OCR Output: {source_file.name}")
-    lines.append("")
-    lines.append(f"- Model: `{model}`")
-    lines.append(f"- Prompt: `{prompt}`")
-    lines.append("")
 
     for page, content in page_results:
         lines.append(f"## {page.source_label.title()}")
