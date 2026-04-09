@@ -8,6 +8,7 @@ import signal
 import sys
 import tempfile
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
@@ -289,10 +290,12 @@ def main(argv: list[str] | None = None) -> int:
         total_output_tokens = 0
         has_any_input_tokens = False
         has_any_output_tokens = False
+        total_elapsed_seconds = 0.0
         for page in pages:
             if verbose:
                 print(f"[info] OCR {page.source_label} ({page.index}/{len(pages)}) using {model}")
             try:
+                started = time.monotonic()
                 ocr_result = ocr_one_page(
                     endpoint=endpoint,
                     api_path=api_path,
@@ -304,6 +307,8 @@ def main(argv: list[str] | None = None) -> int:
                     page_png=page.png_path,
                     timeout_seconds=timeout,
                 )
+                elapsed = time.monotonic() - started
+                total_elapsed_seconds += elapsed
             except Exception as exc:  # noqa: BLE001
                 if not continue_on_error:
                     print(f"error: OCR failed on {page.source_label}: {exc}", file=sys.stderr)
@@ -325,10 +330,17 @@ def main(argv: list[str] | None = None) -> int:
                 page_output_display = str(page_output) if page_output is not None else "n/a"
                 total_input_display = str(total_input_tokens) if has_any_input_tokens else "n/a"
                 total_output_display = str(total_output_tokens) if has_any_output_tokens else "n/a"
+                page_tps_display = "n/a"
+                if page_output is not None and elapsed > 0:
+                    page_tps_display = f"{(page_output / elapsed):.2f}"
+                avg_tps_display = "n/a"
+                if has_any_output_tokens and total_elapsed_seconds > 0:
+                    avg_tps_display = f"{(total_output_tokens / total_elapsed_seconds):.2f}"
                 print(
                     "[info] tokens "
                     f"page_in={page_input_display} page_out={page_output_display} "
-                    f"total_in={total_input_display} total_out={total_output_display}"
+                    f"total_in={total_input_display} total_out={total_output_display} "
+                    f"page_tps={page_tps_display} avg_tps={avg_tps_display}"
                 )
 
             results.append((page, ocr_result.content))
@@ -341,7 +353,13 @@ def main(argv: list[str] | None = None) -> int:
         if verbose:
             total_input_display = str(total_input_tokens) if has_any_input_tokens else "n/a"
             total_output_display = str(total_output_tokens) if has_any_output_tokens else "n/a"
-            print(f"[info] final token tally input={total_input_display} output={total_output_display}")
+            avg_tps_display = "n/a"
+            if has_any_output_tokens and total_elapsed_seconds > 0:
+                avg_tps_display = f"{(total_output_tokens / total_elapsed_seconds):.2f}"
+            print(
+                f"[info] final token tally input={total_input_display} output={total_output_display} "
+                f"avg_tps={avg_tps_display}"
+            )
 
         if settings["pages_dir"]:
             print(f"kept page PNGs: {pages_dir}")
