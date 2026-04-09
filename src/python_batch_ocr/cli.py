@@ -4,8 +4,10 @@ import argparse
 import base64
 import json
 import os
+import signal
 import sys
 import tempfile
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
@@ -351,5 +353,25 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def _silent_interrupt_exit() -> None:
+    # Best-effort: request hangup-style shutdown first, then force-kill.
+    killer = threading.Timer(3.0, lambda: os.kill(os.getpid(), signal.SIGKILL))
+    killer.daemon = True
+    killer.start()
+    try:
+        os.kill(os.getpid(), signal.SIGHUP)
+    except Exception:
+        # If SIGHUP is not available/effective in this context, exit quietly.
+        raise SystemExit(130)
+
+
+def _handle_sigint(_signum: int, _frame: object) -> None:
+    _silent_interrupt_exit()
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    signal.signal(signal.SIGINT, _handle_sigint)
+    try:
+        raise SystemExit(main())
+    except KeyboardInterrupt:
+        _silent_interrupt_exit()
