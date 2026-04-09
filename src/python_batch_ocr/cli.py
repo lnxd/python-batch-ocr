@@ -776,7 +776,6 @@ def main(argv: list[str] | None = None) -> int:
 
     if input_path.is_file():
         if skip_non_english and has_non_english_letters(input_path.name):
-            print(f"[skip] non-english path: {input_path}")
             return 0
         try:
             validate_supported_extension(input_path)
@@ -848,8 +847,6 @@ def main(argv: list[str] | None = None) -> int:
 
         if skip_non_english and has_non_english_letters(rel.as_posix()):
             skipped_non_english += 1
-            if dry_run or verbose:
-                print(f"[skip] non-english path: {src}")
             continue
 
         if src.suffix.lower() == ".md":
@@ -859,13 +856,11 @@ def main(argv: list[str] | None = None) -> int:
 
         if extension_filter is not None and src.suffix.lower() not in extension_filter:
             skipped_unsupported += 1
-            if dry_run:
-                print(f"[skip] extension filtered out: {src}")
             continue
 
         if not is_supported_extension(src):
             skipped_unsupported += 1
-            if dry_run or verbose:
+            if verbose:
                 print(f"[skip] unsupported extension: {src}")
             continue
 
