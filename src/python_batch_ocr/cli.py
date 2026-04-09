@@ -221,10 +221,7 @@ def extract_pages_to_png(input_path: Path, out_dir: Path) -> list[PageImage]:
         try:
             return _convert_svg_to_png(input_path, out_dir)
         except Exception:
-            try:
-                return _convert_with_imagemagick(input_path, out_dir)
-            except RuntimeError as exc:
-                raise RuntimeError(f"{exc}") from exc
+            return _convert_with_imagemagick(input_path, out_dir)
 
     try:
         return image_to_png_pages(input_path, out_dir)
@@ -257,6 +254,7 @@ def ocr_one_page(
     system_prompt: str | None,
     page_png: Path,
     timeout_seconds: int,
+    session: requests.Session,
 ) -> OcrResult:
     messages: list[dict[str, Any]] = []
     if system_prompt:
@@ -283,9 +281,7 @@ def ocr_one_page(
             headers[token_header] = api_token
 
     url = endpoint.rstrip("/") + "/" + api_path.lstrip("/")
-    response = requests.post(
-        url, json=payload, headers=headers, timeout=timeout_seconds
-    )
+    response = session.post(url, json=payload, headers=headers, timeout=timeout_seconds)
     response.raise_for_status()
     body = response.json()
 
@@ -461,6 +457,8 @@ def parse_args(argv: list[str]) -> tuple[argparse.Namespace, set[str]]:
 
 
 def resolve_input_path(args: argparse.Namespace) -> Path:
+    if args.input_opt is not None and args.input is not None:
+        raise ValueError("Provide either positional INPUT or -i/--input, not both.")
     input_candidate = args.input_opt or args.input
     if input_candidate is None:
         raise ValueError("No input provided. Use positional INPUT or -i/--input.")
@@ -598,74 +596,78 @@ def process_one_file(
         has_any_input_tokens = False
         has_any_output_tokens = False
         total_elapsed_seconds = 0.0
-        for page in pages:
-            if verbose:
-                print(
-                    f"[info] OCR {page.source_label} ({page.index}/{len(pages)}) using {model}"
-                )
-            try:
-                started = time.monotonic()
-                ocr_result = ocr_one_page(
-                    endpoint=endpoint,
-                    api_path=api_path,
-                    api_token=api_token,
-                    token_header=token_header,
-                    model=model,
-                    prompt=prompt,
-                    system_prompt=system_prompt,
-                    page_png=page.png_path,
-                    timeout_seconds=timeout,
-                )
-                elapsed = time.monotonic() - started
-                total_elapsed_seconds += elapsed
-            except Exception as exc:  # noqa: BLE001
-                if not continue_on_error:
+        with requests.Session() as session:
+            for page in pages:
+                if verbose:
                     print(
-                        f"error: OCR failed on {page.source_label}: {exc}",
-                        file=sys.stderr,
+                        f"[info] OCR {page.source_label} ({page.index}/{len(pages)}) using {model}"
                     )
-                    return 4
-                results.append((page, f"**OCR error on {page.source_label}:** `{exc}`"))
-                continue
-
-            page_input = ocr_result.input_tokens
-            page_output = ocr_result.output_tokens
-            if page_input is not None:
-                total_input_tokens += page_input
-                has_any_input_tokens = True
-            if page_output is not None:
-                total_output_tokens += page_output
-                has_any_output_tokens = True
-
-            if verbose:
-                page_input_display = (
-                    str(page_input) if page_input is not None else "n/a"
-                )
-                page_output_display = (
-                    str(page_output) if page_output is not None else "n/a"
-                )
-                total_input_display = (
-                    str(total_input_tokens) if has_any_input_tokens else "n/a"
-                )
-                total_output_display = (
-                    str(total_output_tokens) if has_any_output_tokens else "n/a"
-                )
-                page_tps_display = "n/a"
-                if page_output is not None and elapsed > 0:
-                    page_tps_display = f"{(page_output / elapsed):.2f}"
-                avg_tps_display = "n/a"
-                if has_any_output_tokens and total_elapsed_seconds > 0:
-                    avg_tps_display = (
-                        f"{(total_output_tokens / total_elapsed_seconds):.2f}"
+                try:
+                    started = time.monotonic()
+                    ocr_result = ocr_one_page(
+                        endpoint=endpoint,
+                        api_path=api_path,
+                        api_token=api_token,
+                        token_header=token_header,
+                        model=model,
+                        prompt=prompt,
+                        system_prompt=system_prompt,
+                        page_png=page.png_path,
+                        timeout_seconds=timeout,
+                        session=session,
                     )
-                print(
-                    "[info] tokens "
-                    f"page_in={page_input_display} page_out={page_output_display} "
-                    f"total_in={total_input_display} total_out={total_output_display} "
-                    f"page_tps={page_tps_display} avg_tps={avg_tps_display}"
-                )
+                    elapsed = time.monotonic() - started
+                    total_elapsed_seconds += elapsed
+                except Exception as exc:  # noqa: BLE001
+                    if not continue_on_error:
+                        print(
+                            f"error: OCR failed on {page.source_label}: {exc}",
+                            file=sys.stderr,
+                        )
+                        return 4
+                    results.append(
+                        (page, f"**OCR error on {page.source_label}:** `{exc}`")
+                    )
+                    continue
 
-            results.append((page, ocr_result.content))
+                page_input = ocr_result.input_tokens
+                page_output = ocr_result.output_tokens
+                if page_input is not None:
+                    total_input_tokens += page_input
+                    has_any_input_tokens = True
+                if page_output is not None:
+                    total_output_tokens += page_output
+                    has_any_output_tokens = True
+
+                if verbose:
+                    page_input_display = (
+                        str(page_input) if page_input is not None else "n/a"
+                    )
+                    page_output_display = (
+                        str(page_output) if page_output is not None else "n/a"
+                    )
+                    total_input_display = (
+                        str(total_input_tokens) if has_any_input_tokens else "n/a"
+                    )
+                    total_output_display = (
+                        str(total_output_tokens) if has_any_output_tokens else "n/a"
+                    )
+                    page_tps_display = "n/a"
+                    if page_output is not None and elapsed > 0:
+                        page_tps_display = f"{(page_output / elapsed):.2f}"
+                    avg_tps_display = "n/a"
+                    if has_any_output_tokens and total_elapsed_seconds > 0:
+                        avg_tps_display = (
+                            f"{(total_output_tokens / total_elapsed_seconds):.2f}"
+                        )
+                    print(
+                        "[info] tokens "
+                        f"page_in={page_input_display} page_out={page_output_display} "
+                        f"total_in={total_input_display} total_out={total_output_display} "
+                        f"page_tps={page_tps_display} avg_tps={avg_tps_display}"
+                    )
+
+                results.append((page, ocr_result.content))
 
         markdown = build_markdown(results)
         output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -735,6 +737,7 @@ def has_non_english_letters(path_fragment: str) -> bool:
 
 
 def main(argv: list[str] | None = None) -> int:
+    signal.signal(signal.SIGINT, _handle_sigint)
     args, provided = parse_args(argv or sys.argv[1:])
     settings = merged_settings(args, provided)
 
