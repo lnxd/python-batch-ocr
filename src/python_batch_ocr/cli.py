@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
@@ -429,6 +430,15 @@ def parse_args(argv: list[str]) -> tuple[argparse.Namespace, set[str]]:
         help="Plan-only mode: no file writes, no page splits, no OCR calls",
     )
     parser.add_argument(
+        "-n",
+        "--skip-non-english",
+        action="store_true",
+        help=(
+            "Skip files whose relative path contains non-ASCII letters "
+            "(symbols are allowed)"
+        ),
+    )
+    parser.add_argument(
         "--continue-on-error",
         action="store_true",
         help="Continue processing remaining pages if one page fails",
@@ -520,6 +530,7 @@ def merged_settings(args: argparse.Namespace, provided: set[str]) -> dict[str, A
         "pages_dir": None,
         "recurse": False,
         "dry_run": False,
+        "skip_non_english": False,
         "extensions": None,
         "continue_on_error": False,
         "verbose": False,
@@ -709,6 +720,16 @@ def estimate_pdf_pages(path: Path) -> int:
         doc.close()
 
 
+def has_non_english_letters(path_fragment: str) -> bool:
+    for ch in path_fragment:
+        if ord(ch) <= 127:
+            continue
+        # Skip symbols/punctuation; only treat letters as non-English blockers.
+        if unicodedata.category(ch).startswith("L"):
+            return True
+    return False
+
+
 def main(argv: list[str] | None = None) -> int:
     args, provided = parse_args(argv or sys.argv[1:])
     settings = merged_settings(args, provided)
@@ -741,6 +762,7 @@ def main(argv: list[str] | None = None) -> int:
     continue_on_error = bool(settings["continue_on_error"])
     recurse = bool(settings["recurse"])
     dry_run = bool(settings["dry_run"])
+    skip_non_english = bool(settings["skip_non_english"])
     try:
         extension_filter = parse_extension_filter(settings["extensions"])
     except ValueError as exc:
@@ -753,6 +775,9 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     if input_path.is_file():
+        if skip_non_english and has_non_english_letters(input_path.name):
+            print(f"[skip] non-english path: {input_path}")
+            return 0
         try:
             validate_supported_extension(input_path)
         except ValueError as exc:
@@ -813,11 +838,20 @@ def main(argv: list[str] | None = None) -> int:
     generated = 0
     skipped_existing = 0
     skipped_unsupported = 0
+    skipped_non_english = 0
     failed = 0
     ext_counts: dict[str, int] = {}
     pdf_pages_total = 0
 
     for src in candidates:
+        rel = src.relative_to(input_path)
+
+        if skip_non_english and has_non_english_letters(rel.as_posix()):
+            skipped_non_english += 1
+            if dry_run or verbose:
+                print(f"[skip] non-english path: {src}")
+            continue
+
         if src.suffix.lower() == ".md":
             if dry_run or verbose:
                 print(f"[skip] markdown source file: {src}")
@@ -825,7 +859,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if extension_filter is not None and src.suffix.lower() not in extension_filter:
             skipped_unsupported += 1
-            if dry_run or verbose:
+            if dry_run:
                 print(f"[skip] extension filtered out: {src}")
             continue
 
@@ -892,13 +926,15 @@ def main(argv: list[str] | None = None) -> int:
             print(f".pdf pages: {pdf_pages_total}")
         print(
             f"Dry-run summary: skipped_existing={skipped_existing} "
-            f"skipped_unsupported={skipped_unsupported}"
+            f"skipped_unsupported={skipped_unsupported} "
+            f"skipped_non_english={skipped_non_english}"
         )
         return 0
 
     print(
         f"done: generated={generated} skipped_existing={skipped_existing} "
-        f"skipped_unsupported={skipped_unsupported} failed={failed}"
+        f"skipped_unsupported={skipped_unsupported} "
+        f"skipped_non_english={skipped_non_english} failed={failed}"
     )
     return 0 if failed == 0 else 5
 
