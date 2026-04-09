@@ -121,7 +121,9 @@ def pdf_to_png_pages(pdf_path: Path, out_dir: Path) -> list[PageImage]:
             pil_image = page.render(scale=1).to_pil()
             png_path = _to_png_path(out_dir, i + 1)
             pil_image.save(png_path, format="PNG")
-            pages.append(PageImage(index=i + 1, source_label=f"page {i + 1}", png_path=png_path))
+            pages.append(
+                PageImage(index=i + 1, source_label=f"page {i + 1}", png_path=png_path)
+            )
             page.close()
     finally:
         doc.close()
@@ -144,7 +146,9 @@ def image_to_png_pages(image_path: Path, out_dir: Path) -> list[PageImage]:
         for i, frame in enumerate(ImageSequence.Iterator(image), start=1):
             png_path = _to_png_path(out_dir, i)
             frame.convert("RGBA").save(png_path, format="PNG")
-            pages.append(PageImage(index=i, source_label=f"frame {i}", png_path=png_path))
+            pages.append(
+                PageImage(index=i, source_label=f"frame {i}", png_path=png_path)
+            )
 
     return pages
 
@@ -175,10 +179,19 @@ def _convert_with_imagemagick(image_path: Path, out_dir: Path) -> list[PageImage
         convert_bin = shutil.which("convert")
         if not convert_bin:
             include_cairosvg = image_path.suffix.lower() in {".svg", ".svgz"}
-            raise RuntimeError(vector_dependency_help(include_cairosvg=include_cairosvg))
-        cmd = [convert_bin, str(image_path), "-coalesce", str(out_dir / "page_%04d.png")]
+            raise RuntimeError(
+                vector_dependency_help(include_cairosvg=include_cairosvg)
+            )
+        cmd = [
+            convert_bin,
+            str(image_path),
+            "-coalesce",
+            str(out_dir / "page_%04d.png"),
+        ]
 
-    subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    subprocess.run(
+        cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    )
     files = _list_extracted_pngs(out_dir)
     if not files:
         raise RuntimeError("ImageMagick conversion produced no PNG pages.")
@@ -191,7 +204,11 @@ def _convert_with_imagemagick(image_path: Path, out_dir: Path) -> list[PageImage
             page_num = int(stem_tail) + 1
         else:
             page_num = i
-        pages.append(PageImage(index=page_num, source_label=f"frame {page_num}", png_path=file_path))
+        pages.append(
+            PageImage(
+                index=page_num, source_label=f"frame {page_num}", png_path=file_path
+            )
+        )
     return pages
 
 
@@ -212,8 +229,14 @@ def extract_pages_to_png(input_path: Path, out_dir: Path) -> list[PageImage]:
         return image_to_png_pages(input_path, out_dir)
     except (UnidentifiedImageError, OSError):
         # Fallback for formats Pillow can't decode but external converters can.
-        if suffix in VECTOR_EXTENSIONS and shutil.which("magick") is None and shutil.which("convert") is None:
-            raise RuntimeError(vector_dependency_help(include_cairosvg=suffix in {".svg", ".svgz"}))
+        if (
+            suffix in VECTOR_EXTENSIONS
+            and shutil.which("magick") is None
+            and shutil.which("convert") is None
+        ):
+            raise RuntimeError(
+                vector_dependency_help(include_cairosvg=suffix in {".svg", ".svgz"})
+            )
         return _convert_with_imagemagick(input_path, out_dir)
 
 
@@ -259,7 +282,9 @@ def ocr_one_page(
             headers[token_header] = api_token
 
     url = endpoint.rstrip("/") + "/" + api_path.lstrip("/")
-    response = requests.post(url, json=payload, headers=headers, timeout=timeout_seconds)
+    response = requests.post(
+        url, json=payload, headers=headers, timeout=timeout_seconds
+    )
     response.raise_for_status()
     body = response.json()
 
@@ -283,7 +308,9 @@ def ocr_one_page(
     if not isinstance(output_tokens, int):
         output_tokens = None
 
-    return OcrResult(content=content.strip(), input_tokens=input_tokens, output_tokens=output_tokens)
+    return OcrResult(
+        content=content.strip(), input_tokens=input_tokens, output_tokens=output_tokens
+    )
 
 
 def build_markdown(page_results: Iterable[tuple[PageImage, str]]) -> str:
@@ -311,7 +338,10 @@ def _action_present_in_argv(action: argparse.Action, argv: list[str]) -> bool:
         # Combined short flags (e.g. `-rv`, `-vr`)
         flag_char = opt[1:] if len(opt) == 2 else ""
         if flag_char and any(
-            tok.startswith("-") and not tok.startswith("--") and len(tok) > 2 and flag_char in tok[1:]
+            tok.startswith("-")
+            and not tok.startswith("--")
+            and len(tok) > 2
+            and flag_char in tok[1:]
             for tok in argv
         ):
             return True
@@ -323,23 +353,74 @@ def parse_args(argv: list[str]) -> tuple[argparse.Namespace, set[str]]:
         prog="batch-ocr",
         description="Convert PDF/images into per-page PNGs, OCR each page with GLM/Ollama-compatible chat API, and write one Markdown file.",
     )
-    parser.add_argument("--config", type=Path, default=Path("~/.lnxd/batch-ocr.yaml"), help="YAML config path (default: ~/.lnxd/batch-ocr.yaml)")
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=Path("~/.lnxd/batch-ocr.yaml"),
+        help="YAML config path (default: ~/.lnxd/batch-ocr.yaml)",
+    )
     parser.add_argument("input", nargs="?", type=Path, help="Path to PDF/image")
-    parser.add_argument("-i", "--input", dest="input_opt", type=Path, default=None, help="Path to PDF/image (alias for positional input)")
-    parser.add_argument("-o", "--output", type=Path, default=None, help="Output markdown path (default: <input-stem>.md)")
+    parser.add_argument(
+        "-i",
+        "--input",
+        dest="input_opt",
+        type=Path,
+        default=None,
+        help="Path to PDF/image (alias for positional input)",
+    )
+    parser.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        default=None,
+        help="Output markdown path (default: <input-stem>.md)",
+    )
     parser.add_argument("--model", default=None, help="Model name/tag")
-    parser.add_argument("--endpoint", default=None, help="Base URL, e.g. http://127.0.0.1:11434")
-    parser.add_argument("--api-path", default=None, help="Chat API path, e.g. /api/chat")
+    parser.add_argument(
+        "--endpoint", default=None, help="Base URL, e.g. http://127.0.0.1:11434"
+    )
+    parser.add_argument(
+        "--api-path", default=None, help="Chat API path, e.g. /api/chat"
+    )
     parser.add_argument("--api-token", default=None, help="API token")
-    parser.add_argument("--token-header", default=None, help="Token header key (default Authorization)")
-    parser.add_argument("--mode", choices=["text", "table", "figure"], default=None, help="GLM-OCR prompt mode")
-    parser.add_argument("--prompt", default=None, help="Custom prompt (overrides --mode). Ollama examples: Text Recognition:, Table Recognition:, Figure Recognition:")
+    parser.add_argument(
+        "--token-header", default=None, help="Token header key (default Authorization)"
+    )
+    parser.add_argument(
+        "--mode",
+        choices=["text", "table", "figure"],
+        default=None,
+        help="GLM-OCR prompt mode",
+    )
+    parser.add_argument(
+        "--prompt",
+        default=None,
+        help="Custom prompt (overrides --mode). Ollama examples: Text Recognition:, Table Recognition:, Figure Recognition:",
+    )
     parser.add_argument("--system-prompt", default=None, help="Optional system prompt")
-    parser.add_argument("--timeout", type=int, default=None, help="Per-page request timeout seconds")
-    parser.add_argument("--pages-dir", type=Path, default=None, help="Keep extracted PNG pages in this directory (default: temporary dir removed after run)")
-    parser.add_argument("-r", "--recurse", action="store_true", help="When INPUT is a directory, recurse into subdirectories")
-    parser.add_argument("--continue-on-error", action="store_true", help="Continue processing remaining pages if one page fails")
-    parser.add_argument("-v", "--verbose", action="store_true", help="Verbose progress logs")
+    parser.add_argument(
+        "--timeout", type=int, default=None, help="Per-page request timeout seconds"
+    )
+    parser.add_argument(
+        "--pages-dir",
+        type=Path,
+        default=None,
+        help="Keep extracted PNG pages in this directory (default: temporary dir removed after run)",
+    )
+    parser.add_argument(
+        "-r",
+        "--recurse",
+        action="store_true",
+        help="When INPUT is a directory, recurse into subdirectories",
+    )
+    parser.add_argument(
+        "--continue-on-error",
+        action="store_true",
+        help="Continue processing remaining pages if one page fails",
+    )
+    parser.add_argument(
+        "-v", "--verbose", action="store_true", help="Verbose progress logs"
+    )
 
     args = parser.parse_args(argv)
     provided = {
@@ -440,7 +521,9 @@ def process_one_file(
         try:
             pages = extract_pages_to_png(input_path, local_pages_dir)
         except Exception as exc:  # noqa: BLE001
-            print(f"error: failed to convert input to PNG pages: {exc}", file=sys.stderr)
+            print(
+                f"error: failed to convert input to PNG pages: {exc}", file=sys.stderr
+            )
             return 3
         if not pages:
             print("error: no pages/frames extracted", file=sys.stderr)
@@ -458,7 +541,9 @@ def process_one_file(
         total_elapsed_seconds = 0.0
         for page in pages:
             if verbose:
-                print(f"[info] OCR {page.source_label} ({page.index}/{len(pages)}) using {model}")
+                print(
+                    f"[info] OCR {page.source_label} ({page.index}/{len(pages)}) using {model}"
+                )
             try:
                 started = time.monotonic()
                 ocr_result = ocr_one_page(
@@ -476,7 +561,10 @@ def process_one_file(
                 total_elapsed_seconds += elapsed
             except Exception as exc:  # noqa: BLE001
                 if not continue_on_error:
-                    print(f"error: OCR failed on {page.source_label}: {exc}", file=sys.stderr)
+                    print(
+                        f"error: OCR failed on {page.source_label}: {exc}",
+                        file=sys.stderr,
+                    )
                     return 4
                 results.append((page, f"**OCR error on {page.source_label}:** `{exc}`"))
                 continue
@@ -491,16 +579,26 @@ def process_one_file(
                 has_any_output_tokens = True
 
             if verbose:
-                page_input_display = str(page_input) if page_input is not None else "n/a"
-                page_output_display = str(page_output) if page_output is not None else "n/a"
-                total_input_display = str(total_input_tokens) if has_any_input_tokens else "n/a"
-                total_output_display = str(total_output_tokens) if has_any_output_tokens else "n/a"
+                page_input_display = (
+                    str(page_input) if page_input is not None else "n/a"
+                )
+                page_output_display = (
+                    str(page_output) if page_output is not None else "n/a"
+                )
+                total_input_display = (
+                    str(total_input_tokens) if has_any_input_tokens else "n/a"
+                )
+                total_output_display = (
+                    str(total_output_tokens) if has_any_output_tokens else "n/a"
+                )
                 page_tps_display = "n/a"
                 if page_output is not None and elapsed > 0:
                     page_tps_display = f"{(page_output / elapsed):.2f}"
                 avg_tps_display = "n/a"
                 if has_any_output_tokens and total_elapsed_seconds > 0:
-                    avg_tps_display = f"{(total_output_tokens / total_elapsed_seconds):.2f}"
+                    avg_tps_display = (
+                        f"{(total_output_tokens / total_elapsed_seconds):.2f}"
+                    )
                 print(
                     "[info] tokens "
                     f"page_in={page_input_display} page_out={page_output_display} "
@@ -516,8 +614,12 @@ def process_one_file(
         print(f"wrote markdown: {output_path}")
 
         if verbose:
-            total_input_display = str(total_input_tokens) if has_any_input_tokens else "n/a"
-            total_output_display = str(total_output_tokens) if has_any_output_tokens else "n/a"
+            total_input_display = (
+                str(total_input_tokens) if has_any_input_tokens else "n/a"
+            )
+            total_output_display = (
+                str(total_output_tokens) if has_any_output_tokens else "n/a"
+            )
             avg_tps_display = "n/a"
             if has_any_output_tokens and total_elapsed_seconds > 0:
                 avg_tps_display = f"{(total_output_tokens / total_elapsed_seconds):.2f}"
@@ -557,18 +659,28 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: input not found: {input_path}", file=sys.stderr)
         return 2
 
-    prompt = str(settings["prompt"]) if settings["prompt"] else PROMPTS[str(settings["mode"])]
+    prompt = (
+        str(settings["prompt"])
+        if settings["prompt"]
+        else PROMPTS[str(settings["mode"])]
+    )
     model = str(settings["model"])
     endpoint = str(settings["endpoint"])
     api_path = str(settings["api_path"])
     api_token = str(settings["api_token"]) if settings["api_token"] else None
     token_header = str(settings["token_header"])
-    system_prompt = str(settings["system_prompt"]) if settings["system_prompt"] else None
+    system_prompt = (
+        str(settings["system_prompt"]) if settings["system_prompt"] else None
+    )
     timeout = int(settings["timeout"])
     verbose = bool(settings["verbose"])
     continue_on_error = bool(settings["continue_on_error"])
     recurse = bool(settings["recurse"])
-    configured_pages_dir = Path(settings["pages_dir"]).expanduser().resolve() if settings["pages_dir"] else None
+    configured_pages_dir = (
+        Path(settings["pages_dir"]).expanduser().resolve()
+        if settings["pages_dir"]
+        else None
+    )
 
     if input_path.is_file():
         try:
@@ -576,7 +688,9 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
-        output_path: Path = (args.output or input_path.with_suffix(".md")).expanduser().resolve()
+        output_path: Path = (
+            (args.output or input_path.with_suffix(".md")).expanduser().resolve()
+        )
         return process_one_file(
             input_path=input_path,
             output_path=output_path,
@@ -594,11 +708,17 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     if not input_path.is_dir():
-        print(f"error: input path is neither file nor directory: {input_path}", file=sys.stderr)
+        print(
+            f"error: input path is neither file nor directory: {input_path}",
+            file=sys.stderr,
+        )
         return 2
 
     if args.output is not None:
-        print("error: --output/-o is only valid when INPUT is a single file", file=sys.stderr)
+        print(
+            "error: --output/-o is only valid when INPUT is a single file",
+            file=sys.stderr,
+        )
         return 2
 
     candidates = list(iter_input_files(input_path, recurse=recurse))
