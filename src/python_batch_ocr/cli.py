@@ -577,8 +577,7 @@ def process_one_file(
             print(f"[info] extracting pages from: {input_path}")
         try:
             pages = extract_pages_to_png(input_path, local_pages_dir)
-        except Exception as exc:  # noqa: BLE001
-            print(
+        except Exception as exc:            print(
                 f"error: failed to convert input to PNG pages: {exc}", file=sys.stderr
             )
             return 3
@@ -618,8 +617,7 @@ def process_one_file(
                     )
                     elapsed = time.monotonic() - started
                     total_elapsed_seconds += elapsed
-                except Exception as exc:  # noqa: BLE001
-                    if not continue_on_error:
+                except Exception as exc:                    if not continue_on_error:
                         print(
                             f"error: OCR failed on {page.source_label}: {exc}",
                             file=sys.stderr,
@@ -805,8 +803,7 @@ def main(argv: list[str] | None = None) -> int:
             if ext == ".pdf":
                 try:
                     print(f".pdf pages: {estimate_pdf_pages(input_path)}")
-                except Exception as exc:  # noqa: BLE001
-                    print(
+                except Exception as exc:                    print(
                         f"[warn] failed to estimate PDF pages for {input_path}: {exc}"
                     )
             return 0
@@ -886,8 +883,7 @@ def main(argv: list[str] | None = None) -> int:
             if ext == ".pdf":
                 try:
                     pdf_pages_total += estimate_pdf_pages(src)
-                except Exception as exc:  # noqa: BLE001
-                    print(f"[warn] failed to estimate PDF pages for {src}: {exc}")
+                except Exception as exc:                    print(f"[warn] failed to estimate PDF pages for {src}: {exc}")
             continue
 
         file_pages_dir: Path | None = None
