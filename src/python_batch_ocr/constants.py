@@ -6,48 +6,20 @@ PROMPTS = {
     "figure": "Figure Recognition:",
 }
 
-SUPPORTED_EXTENSIONS = {
-    # documents / vector
+DEFAULT_SUPPORTED_EXTENSIONS = {
     ".pdf",
-    ".svg",
-    ".svgz",
-    ".eps",
-    ".ps",
-    ".ai",
-    ".wmf",
-    ".emf",
-    # raster
     ".png",
-    ".apng",
     ".jpg",
     ".jpeg",
-    ".jpe",
-    ".jfif",
     ".gif",
     ".bmp",
-    ".dib",
     ".tif",
     ".tiff",
     ".webp",
-    ".avif",
+    ".svg",
+    ".svgz",
     ".heic",
     ".heif",
-    ".jp2",
-    ".j2k",
-    ".jpf",
-    ".jpx",
-    ".jpm",
-    ".mj2",
-    ".ppm",
-    ".pgm",
-    ".pbm",
-    ".pnm",
-    ".tga",
-    ".dds",
-    ".ico",
-    ".icns",
-    ".hdr",
-    ".exr",
 }
 
 VECTOR_EXTENSIONS = {".svg", ".svgz", ".eps", ".ps", ".ai", ".wmf", ".emf"}
