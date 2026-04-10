@@ -46,3 +46,4 @@ ignore = ["E501"]
 
 [tool.ruff.lint.per-file-ignores]
 "src/python_batch_ocr/cli.py" = ["BLE001"]
+"src/python_batch_ocr/convert.py" = ["BLE001"]
