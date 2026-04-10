@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import os
 import signal
 import sys
 import tempfile
-import threading
 import time
 import unicodedata
 from pathlib import Path
@@ -25,6 +23,16 @@ from .config import (
 from .constants import PROMPTS
 from .convert import extract_pages_to_png
 from .models import PageImage
+
+
+def _fmt(val: int | None) -> str:
+    return str(val) if val is not None else "n/a"
+
+
+def _fmt_tps(tokens: int | None, seconds: float) -> str:
+    if tokens is not None and seconds > 0:
+        return f"{tokens / seconds:.2f}"
+    return "n/a"
 
 
 def build_markdown(page_results: Iterable[tuple[PageImage, str]]) -> str:
@@ -136,31 +144,16 @@ def process_one_file(
                     has_any_output_tokens = True
 
                 if verbose:
-                    page_input_display = (
-                        str(page_input) if page_input is not None else "n/a"
-                    )
-                    page_output_display = (
-                        str(page_output) if page_output is not None else "n/a"
-                    )
-                    total_input_display = (
-                        str(total_input_tokens) if has_any_input_tokens else "n/a"
-                    )
-                    total_output_display = (
-                        str(total_output_tokens) if has_any_output_tokens else "n/a"
-                    )
-                    page_tps_display = "n/a"
-                    if page_output is not None and elapsed > 0:
-                        page_tps_display = f"{(page_output / elapsed):.2f}"
-                    avg_tps_display = "n/a"
-                    if has_any_output_tokens and total_elapsed_seconds > 0:
-                        avg_tps_display = (
-                            f"{(total_output_tokens / total_elapsed_seconds):.2f}"
-                        )
+                    pin = page_input if has_any_input_tokens else None
+                    pout = page_output if page_output is not None else None
+                    tin = total_input_tokens if has_any_input_tokens else None
+                    tout = total_output_tokens if has_any_output_tokens else None
                     print(
-                        "[info] tokens "
-                        f"page_in={page_input_display} page_out={page_output_display} "
-                        f"total_in={total_input_display} total_out={total_output_display} "
-                        f"page_tps={page_tps_display} avg_tps={avg_tps_display}"
+                        f"[info] tokens "
+                        f"page_in={_fmt(page_input)} page_out={_fmt(page_output)} "
+                        f"total_in={_fmt(tin)} total_out={_fmt(tout)} "
+                        f"page_tps={_fmt_tps(page_output, elapsed)} "
+                        f"avg_tps={_fmt_tps(tout, total_elapsed_seconds)}"
                     )
 
                 results.append((page, ocr_result.content))
@@ -171,18 +164,11 @@ def process_one_file(
         print(f"wrote markdown: {output_path}")
 
         if verbose:
-            total_input_display = (
-                str(total_input_tokens) if has_any_input_tokens else "n/a"
-            )
-            total_output_display = (
-                str(total_output_tokens) if has_any_output_tokens else "n/a"
-            )
-            avg_tps_display = "n/a"
-            if has_any_output_tokens and total_elapsed_seconds > 0:
-                avg_tps_display = f"{(total_output_tokens / total_elapsed_seconds):.2f}"
+            tin = total_input_tokens if has_any_input_tokens else None
+            tout = total_output_tokens if has_any_output_tokens else None
             print(
-                f"[info] final token tally input={total_input_display} output={total_output_display} "
-                f"avg_tps={avg_tps_display}"
+                f"[info] final token tally input={_fmt(tin)} output={_fmt(tout)} "
+                f"avg_tps={_fmt_tps(tout, total_elapsed_seconds)}"
             )
 
         if pages_dir:
@@ -438,20 +424,8 @@ def main(argv: list[str] | None = None) -> int:
     return 0 if failed == 0 else 5
 
 
-def _silent_interrupt_exit() -> None:
-    # Best-effort: request hangup-style shutdown first, then force-kill.
-    killer = threading.Timer(3.0, lambda: os.kill(os.getpid(), signal.SIGKILL))
-    killer.daemon = True
-    killer.start()
-    try:
-        os.kill(os.getpid(), signal.SIGHUP)
-    except Exception:
-        # If SIGHUP is not available/effective in this context, exit quietly.
-        raise SystemExit(130)
-
-
 def _handle_sigint(_signum: int, _frame: object) -> None:
-    _silent_interrupt_exit()
+    raise SystemExit(130)
 
 
 if __name__ == "__main__":
@@ -459,4 +433,4 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except KeyboardInterrupt:
-        _silent_interrupt_exit()
+        raise SystemExit(130)

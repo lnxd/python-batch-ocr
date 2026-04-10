@@ -10,29 +10,6 @@ import yaml
 from .constants import DEFAULT_SUPPORTED_EXTENSIONS
 
 
-def _action_present_in_argv(action: argparse.Action, argv: list[str]) -> bool:
-    for opt in action.option_strings:
-        if opt.startswith("--"):
-            if any(tok == opt or tok.startswith(f"{opt}=") for tok in argv):
-                return True
-            continue
-
-        # Short option exact match (e.g. `-v`)
-        if opt in argv:
-            return True
-        # Combined short flags (e.g. `-rv`, `-vr`)
-        flag_char = opt[1:] if len(opt) == 2 else ""
-        if flag_char and any(
-            tok.startswith("-")
-            and not tok.startswith("--")
-            and len(tok) > 2
-            and flag_char in tok[1:]
-            for tok in argv
-        ):
-            return True
-    return False
-
-
 def parse_args(argv: list[str]) -> tuple[argparse.Namespace, set[str]]:
     parser = argparse.ArgumentParser(
         prog="batch-ocr",
@@ -96,6 +73,7 @@ def parse_args(argv: list[str]) -> tuple[argparse.Namespace, set[str]]:
         "-r",
         "--recurse",
         action="store_true",
+        default=None,
         help="When INPUT is a directory, recurse into subdirectories",
     )
     parser.add_argument(
@@ -111,12 +89,14 @@ def parse_args(argv: list[str]) -> tuple[argparse.Namespace, set[str]]:
         "-d",
         "--dry-run",
         action="store_true",
+        default=None,
         help="Plan-only mode: no file writes, no page splits, no OCR calls",
     )
     parser.add_argument(
         "-n",
         "--skip-non-english",
         action="store_true",
+        default=None,
         help=(
             "Skip files whose relative path contains non-ASCII letters "
             "(symbols are allowed)"
@@ -125,17 +105,17 @@ def parse_args(argv: list[str]) -> tuple[argparse.Namespace, set[str]]:
     parser.add_argument(
         "--continue-on-error",
         action="store_true",
+        default=None,
         help="Continue processing remaining pages if one page fails",
     )
     parser.add_argument(
-        "-v", "--verbose", action="store_true", help="Verbose progress logs"
+        "-v", "--verbose", action="store_true", default=None, help="Verbose progress logs"
     )
 
     args = parser.parse_args(argv)
     provided = {
-        action.dest
-        for action in parser._actions
-        if action.option_strings and _action_present_in_argv(action, argv)
+        key for key, val in vars(args).items()
+        if val is not None and key not in ("input", "config")
     }
     return args, provided
 
