@@ -14,11 +14,20 @@ dependencies = [
   "requests>=2.31.0",
 ]
 
+[project.optional-dependencies]
+test = [
+  "pytest>=8.0",
+  "pytest-mock>=3.14",
+]
+
 [project.scripts]
 batch-ocr = "batch_ocr.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/batch_ocr"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 88
