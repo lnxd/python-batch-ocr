@@ -7,7 +7,7 @@ from typing import Any
 
 import yaml
 
-from .constants import SUPPORTED_EXTENSIONS
+from .constants import DEFAULT_SUPPORTED_EXTENSIONS
 
 
 def _action_present_in_argv(action: argparse.Action, argv: list[str]) -> bool:
@@ -149,21 +149,21 @@ def resolve_input_path(args: argparse.Namespace) -> Path:
     return input_candidate.expanduser().resolve()
 
 
-def is_supported_extension(path: Path) -> bool:
-    return path.suffix.lower() in SUPPORTED_EXTENSIONS
+def is_supported_extension(path: Path, supported: set[str]) -> bool:
+    return path.suffix.lower() in supported
 
 
-def validate_supported_extension(input_path: Path) -> None:
-    if is_supported_extension(input_path):
+def validate_supported_extension(input_path: Path, supported: set[str]) -> None:
+    if is_supported_extension(input_path, supported):
         return
-    supported = ", ".join(sorted(SUPPORTED_EXTENSIONS))
+    supported_list = ", ".join(sorted(supported))
     raise ValueError(
         f"Unsupported input extension: '{input_path.suffix or '(none)'}'. "
-        f"Supported extensions: {supported}"
+        f"Supported extensions: {supported_list}"
     )
 
 
-def parse_extension_filter(raw: str | None) -> set[str] | None:
+def parse_extension_filter(raw: str | None, supported: set[str]) -> set[str] | None:
     if raw is None:
         return None
     parts = [p.strip().lower() for p in raw.split(",")]
@@ -173,17 +173,17 @@ def parse_extension_filter(raw: str | None) -> set[str] | None:
         if not part:
             continue
         ext = part if part.startswith(".") else f".{part}"
-        if ext in SUPPORTED_EXTENSIONS:
+        if ext in supported:
             normalized.add(ext)
         else:
             invalid.append(part)
 
     if invalid:
-        supported = ", ".join(sorted(SUPPORTED_EXTENSIONS))
+        supported_list = ", ".join(sorted(supported))
         bad = ", ".join(invalid)
         raise ValueError(
             f"Unsupported value(s) in --extensions: {bad}. "
-            f"Supported extensions: {supported}"
+            f"Supported extensions: {supported_list}"
         )
     if not normalized:
         raise ValueError("--extensions did not include any usable extension values")
@@ -220,6 +220,7 @@ def merged_settings(args: argparse.Namespace, provided: set[str]) -> dict[str, A
         "extensions": None,
         "continue_on_error": False,
         "verbose": False,
+        "supported_extensions": None,
     }
 
     settings = {**defaults, **cfg}
@@ -227,5 +228,13 @@ def merged_settings(args: argparse.Namespace, provided: set[str]) -> dict[str, A
     for key in list(settings.keys()):
         if key in provided:
             settings[key] = getattr(args, key)
+
+    if isinstance(settings["supported_extensions"], list):
+        settings["supported_extensions"] = {
+            ext.lower() if ext.startswith(".") else f".{ext.lower()}"
+            for ext in settings["supported_extensions"]
+        }
+    else:
+        settings["supported_extensions"] = DEFAULT_SUPPORTED_EXTENSIONS
 
     return settings

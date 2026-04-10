@@ -266,8 +266,9 @@ def main(argv: list[str] | None = None) -> int:
     recurse = bool(settings["recurse"])
     dry_run = bool(settings["dry_run"])
     skip_non_english = bool(settings["skip_non_english"])
+    supported_extensions: set[str] = settings["supported_extensions"]
     try:
-        extension_filter = parse_extension_filter(settings["extensions"])
+        extension_filter = parse_extension_filter(settings["extensions"], supported_extensions)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -281,7 +282,7 @@ def main(argv: list[str] | None = None) -> int:
         if skip_non_english and has_non_english_letters(input_path.name):
             return 0
         try:
-            validate_supported_extension(input_path)
+            validate_supported_extension(input_path, supported_extensions)
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
@@ -361,7 +362,7 @@ def main(argv: list[str] | None = None) -> int:
             skipped_unsupported += 1
             continue
 
-        if not is_supported_extension(src):
+        if not is_supported_extension(src, supported_extensions):
             skipped_unsupported += 1
             if verbose:
                 print(f"[skip] unsupported extension: {src}")
