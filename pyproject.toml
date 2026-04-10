@@ -15,10 +15,10 @@ dependencies = [
 ]
 
 [project.scripts]
-batch-ocr = "python_batch_ocr.cli:main"
+batch-ocr = "batch_ocr.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/python_batch_ocr"]
+packages = ["src/batch_ocr"]
 
 [tool.ruff]
 line-length = 88
@@ -45,5 +45,5 @@ select = [
 ignore = ["E501"]
 
 [tool.ruff.lint.per-file-ignores]
-"src/python_batch_ocr/cli.py" = ["BLE001"]
-"src/python_batch_ocr/convert.py" = ["BLE001"]
+"src/batch_ocr/cli.py" = ["BLE001"]
+"src/batch_ocr/convert.py" = ["BLE001"]
