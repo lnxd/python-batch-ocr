@@ -20,8 +20,29 @@ batch-ocr = "python_batch_ocr.cli:main"
 [tool.hatch.build.targets.wheel]
 packages = ["src/python_batch_ocr"]
 
-[tool.black]
+[tool.ruff]
 line-length = 88
-target-version = ["py313"]
-required-version = "25"
+target-version = "py310"
 preview = true
+respect-gitignore = true
+
+[tool.ruff.format]
+indent-style = "space"
+quote-style = "double"
+
+[tool.ruff.lint]
+select = [
+    "E",       # style
+    "F",       # pyflakes
+    "I",       # import-order
+    "B",       # bugbear
+    "UP",      # pyupgrade
+    "RUF",     # ruff-specific
+    "SIM",     # simplify
+    "BLE",     # blind-except
+    "PERF",    # perf-lint
+]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/python_batch_ocr/cli.py" = ["BLE001"]
