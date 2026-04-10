@@ -1,0 +1,38 @@
+# batch-ocr configuration
+# Copy to ~/.lnxd/batch-ocr.yaml and customise.
+
+# Model and endpoint
+model: glm-ocr:bf16
+endpoint: http://127.0.0.1:11434
+api_path: /api/chat
+# api_token: null
+# token_header: Authorization
+
+# OCR settings
+mode: text
+# prompt: "Text Recognition:"
+# system_prompt: null
+timeout: 240
+
+# Processing
+# recurse: false
+# skip_non_english: false
+# continue_on_error: false
+# verbose: false
+
+# File extensions to process in directory mode.
+# Add more as needed — anything Pillow or ImageMagick can handle will work.
+supported_extensions:
+  - .pdf
+  - .png
+  - .jpg
+  - .jpeg
+  - .gif
+  - .bmp
+  - .tif
+  - .tiff
+  - .webp
+  - .svg
+  - .svgz
+  - .heic
+  - .heif
