@@ -214,3 +214,32 @@ class TestOcrOnePageOpenAIUsageFormat:
 
         assert result.input_tokens == 10
         assert result.output_tokens == 20
+
+
+class TestOcrOnePageNonIntTokens:
+    def test_non_int_tokens_become_none(self, mocker, tmp_png):
+        session = mocker.MagicMock(spec=requests.Session)
+        mock_response = mocker.MagicMock()
+        mock_response.raise_for_status.return_value = None
+        mock_response.json.return_value = {
+            "message": {"content": "text"},
+            "prompt_eval_count": "not-an-int",
+            "eval_count": "also-not-int",
+        }
+        session.post.return_value = mock_response
+        mocker.patch("batch_ocr.client.encode_png_base64", return_value="base64data")
+
+        result = ocr_one_page(
+            endpoint="http://localhost:11434",
+            api_path="/api/chat",
+            api_token=None,
+            token_header="Authorization",
+            model="llava",
+            prompt="OCR",
+            system_prompt=None,
+            page_png=tmp_png,
+            timeout_seconds=60,
+            session=session,
+        )
+        assert result.input_tokens is None
+        assert result.output_tokens is None

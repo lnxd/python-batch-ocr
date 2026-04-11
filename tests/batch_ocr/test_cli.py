@@ -7,6 +7,7 @@ import pytest
 from batch_ocr.cli import (
     _fmt,
     _fmt_tps,
+    _handle_sigint,
     build_markdown,
     estimate_pdf_pages,
     find_existing_markdown_output,
@@ -326,3 +327,384 @@ class TestMain:
         rc = main(["--config", cfg, str(input_dir)])
         assert rc == 0
         assert mock_process.call_count == 2
+
+
+# -- process_one_file verbose / pages_dir ------------------------------------
+
+
+class TestProcessOneFileVerbose:
+    @pytest.fixture()
+    def _verbose_kwargs(self):
+        return {
+            "model": "test-model",
+            "prompt": "Text Recognition:",
+            "endpoint": "http://localhost:11434",
+            "api_path": "/api/chat",
+            "api_token": None,
+            "token_header": "Authorization",
+            "system_prompt": None,
+            "timeout": 30,
+            "verbose": True,
+            "continue_on_error": False,
+            "pages_dir": None,
+        }
+
+    def test_verbose_prints_progress(self, mocker, tmp_path, tmp_png, _verbose_kwargs, capsys):
+        input_file = tmp_path / "input.pdf"
+        input_file.touch()
+        output_file = tmp_path / "output.md"
+
+        page = PageImage(1, "page 1", tmp_png)
+        mocker.patch("batch_ocr.cli.extract_pages_to_png", return_value=[page])
+        mocker.patch(
+            "batch_ocr.cli.ocr_one_page",
+            return_value=OcrResult(content="text", input_tokens=10, output_tokens=20),
+        )
+
+        rc = process_one_file(input_path=input_file, output_path=output_file, **_verbose_kwargs)
+        assert rc == 0
+        captured = capsys.readouterr().out
+        assert "[info] extracting pages from:" in captured
+        assert "[info] spliced into 1 page(s)" in captured
+        assert "[info] OCR page 1" in captured
+        assert "[info] tokens" in captured
+        assert "[info] final token tally" in captured
+
+    def test_keeps_pages_dir(self, mocker, tmp_path, tmp_png, _verbose_kwargs, capsys):
+        input_file = tmp_path / "input.pdf"
+        input_file.touch()
+        output_file = tmp_path / "output.md"
+        pages_dir = tmp_path / "kept_pages"
+
+        page = PageImage(1, "page 1", tmp_png)
+        mocker.patch("batch_ocr.cli.extract_pages_to_png", return_value=[page])
+        mocker.patch(
+            "batch_ocr.cli.ocr_one_page",
+            return_value=OcrResult(content="text", input_tokens=10, output_tokens=20),
+        )
+
+        _verbose_kwargs["pages_dir"] = pages_dir
+        rc = process_one_file(input_path=input_file, output_path=output_file, **_verbose_kwargs)
+        assert rc == 0
+        assert pages_dir.exists()
+        captured = capsys.readouterr().out
+        assert "kept page PNGs:" in captured
+
+
+# -- main() extended branches ------------------------------------------------
+
+
+class TestMainExtended:
+    def test_unsupported_extension_returns_2(self, tmp_path, mocker):
+        cfg = str(tmp_path / "cfg.yaml")
+        txt_file = tmp_path / "doc.txt"
+        txt_file.touch()
+        mocker.patch("batch_ocr.cli.merged_settings", return_value=_SETTINGS_DEFAULTS)
+        rc = main(["--config", cfg, str(txt_file)])
+        assert rc == 2
+
+    def test_skip_non_english_single_file(self, tmp_path, mocker):
+        cfg = str(tmp_path / "cfg.yaml")
+        jp_file = tmp_path / "\u65e5\u672c\u8a9e.pdf"
+        jp_file.touch()
+        settings = {**_SETTINGS_DEFAULTS, "skip_non_english": True}
+        mocker.patch("batch_ocr.cli.merged_settings", return_value=settings)
+        rc = main(["--config", cfg, str(jp_file)])
+        assert rc == 0
+
+    def test_not_file_or_dir_returns_2(self, tmp_path, mocker):
+        cfg = str(tmp_path / "cfg.yaml")
+        mock_path = mocker.MagicMock()
+        mock_path.exists.return_value = True
+        mock_path.is_file.return_value = False
+        mock_path.is_dir.return_value = False
+        mock_path.name = "thing"
+        mocker.patch("batch_ocr.cli.resolve_input_path", return_value=mock_path)
+        mocker.patch("batch_ocr.cli.merged_settings", return_value=_SETTINGS_DEFAULTS)
+        rc = main(["--config", cfg, "dummy"])
+        assert rc == 2
+
+    def test_output_flag_with_directory_returns_2(self, tmp_path, mocker):
+        cfg = str(tmp_path / "cfg.yaml")
+        input_dir = tmp_path / "docs"
+        input_dir.mkdir()
+        mocker.patch("batch_ocr.cli.merged_settings", return_value=_SETTINGS_DEFAULTS)
+        rc = main(["--config", cfg, str(input_dir), "-o", str(tmp_path / "out.md")])
+        assert rc == 2
+
+    def test_directory_mode_skips_non_english(self, tmp_path, mocker, capsys):
+        cfg = str(tmp_path / "cfg.yaml")
+        input_dir = tmp_path / "docs"
+        input_dir.mkdir()
+        (input_dir / "\u65e5\u672c\u8a9e.png").touch()
+        (input_dir / "english.png").touch()
+        settings = {**_SETTINGS_DEFAULTS, "skip_non_english": True}
+        mocker.patch("batch_ocr.cli.merged_settings", return_value=settings)
+        mock_process = mocker.patch("batch_ocr.cli.process_one_file", return_value=0)
+        rc = main(["--config", cfg, str(input_dir)])
+        assert rc == 0
+        assert mock_process.call_count == 1
+
+    def test_directory_mode_skips_markdown_files(self, tmp_path, mocker):
+        cfg = str(tmp_path / "cfg.yaml")
+        input_dir = tmp_path / "docs"
+        input_dir.mkdir()
+        (input_dir / "notes.md").touch()
+        (input_dir / "scan.png").touch()
+        mocker.patch("batch_ocr.cli.merged_settings", return_value=_SETTINGS_DEFAULTS)
+        mock_process = mocker.patch("batch_ocr.cli.process_one_file", return_value=0)
+        rc = main(["--config", cfg, str(input_dir)])
+        assert rc == 0
+        assert mock_process.call_count == 1
+
+    def test_directory_mode_extension_filter(self, tmp_path, mocker):
+        cfg = str(tmp_path / "cfg.yaml")
+        input_dir = tmp_path / "docs"
+        input_dir.mkdir()
+        (input_dir / "a.pdf").touch()
+        (input_dir / "b.png").touch()
+        settings = {**_SETTINGS_DEFAULTS, "extensions": "pdf"}
+        mocker.patch("batch_ocr.cli.merged_settings", return_value=settings)
+        mock_process = mocker.patch("batch_ocr.cli.process_one_file", return_value=0)
+        rc = main(["--config", cfg, str(input_dir)])
+        assert rc == 0
+        assert mock_process.call_count == 1
+
+    def test_directory_mode_skips_unsupported(self, tmp_path, mocker):
+        cfg = str(tmp_path / "cfg.yaml")
+        input_dir = tmp_path / "docs"
+        input_dir.mkdir()
+        (input_dir / "scan.png").touch()
+        (input_dir / "data.csv").touch()
+        mocker.patch("batch_ocr.cli.merged_settings", return_value=_SETTINGS_DEFAULTS)
+        mock_process = mocker.patch("batch_ocr.cli.process_one_file", return_value=0)
+        rc = main(["--config", cfg, str(input_dir)])
+        assert rc == 0
+        assert mock_process.call_count == 1
+
+    def test_directory_mode_skips_existing_markdown(self, tmp_path, mocker):
+        cfg = str(tmp_path / "cfg.yaml")
+        input_dir = tmp_path / "docs"
+        input_dir.mkdir()
+        (input_dir / "scan.png").touch()
+        (input_dir / "scan-ocr.md").touch()
+        mocker.patch("batch_ocr.cli.merged_settings", return_value=_SETTINGS_DEFAULTS)
+        mock_process = mocker.patch("batch_ocr.cli.process_one_file", return_value=0)
+        rc = main(["--config", cfg, str(input_dir)])
+        assert rc == 0
+        assert mock_process.call_count == 0
+
+    def test_directory_dry_run(self, tmp_path, mocker, capsys):
+        cfg = str(tmp_path / "cfg.yaml")
+        input_dir = tmp_path / "docs"
+        input_dir.mkdir()
+        (input_dir / "a.png").touch()
+        (input_dir / "b.pdf").touch()
+        settings = {**_SETTINGS_DEFAULTS, "dry_run": True}
+        mocker.patch("batch_ocr.cli.merged_settings", return_value=settings)
+        mocker.patch("batch_ocr.cli.estimate_pdf_pages", return_value=5)
+        rc = main(["--config", cfg, str(input_dir), "-d"])
+        assert rc == 0
+        captured = capsys.readouterr().out
+        assert "[would-process]" in captured
+        assert "Would process:" in captured
+
+    def test_directory_mode_with_failures_returns_5(self, tmp_path, mocker):
+        cfg = str(tmp_path / "cfg.yaml")
+        input_dir = tmp_path / "docs"
+        input_dir.mkdir()
+        (input_dir / "a.png").touch()
+        mocker.patch("batch_ocr.cli.merged_settings", return_value=_SETTINGS_DEFAULTS)
+        mocker.patch("batch_ocr.cli.process_one_file", return_value=4)
+        rc = main(["--config", cfg, str(input_dir)])
+        assert rc == 5
+
+    def test_directory_mode_pages_dir(self, tmp_path, mocker):
+        cfg = str(tmp_path / "cfg.yaml")
+        input_dir = tmp_path / "docs"
+        input_dir.mkdir()
+        (input_dir / "a.png").touch()
+        pages_dir = tmp_path / "pages"
+        settings = {**_SETTINGS_DEFAULTS, "pages_dir": str(pages_dir)}
+        mocker.patch("batch_ocr.cli.merged_settings", return_value=settings)
+        mock_process = mocker.patch("batch_ocr.cli.process_one_file", return_value=0)
+        rc = main(["--config", cfg, str(input_dir)])
+        assert rc == 0
+        call_kwargs = mock_process.call_args[1]
+        assert call_kwargs["pages_dir"] is not None
+
+    def test_extension_filter_verbose_warning(self, tmp_path, mocker, capsys):
+        cfg = str(tmp_path / "cfg.yaml")
+        pdf_file = tmp_path / "doc.pdf"
+        pdf_file.touch()
+        settings = {**_SETTINGS_DEFAULTS, "verbose": True, "extensions": "pdf"}
+        mocker.patch("batch_ocr.cli.merged_settings", return_value=settings)
+        mocker.patch("batch_ocr.cli.process_one_file", return_value=0)
+        rc = main(["--config", cfg, str(pdf_file)])
+        assert rc == 0
+        captured = capsys.readouterr().out
+        assert "--extensions is directory-only" in captured
+
+    def test_directory_mode_failed_verbose(self, tmp_path, mocker, capsys):
+        cfg = str(tmp_path / "cfg.yaml")
+        input_dir = tmp_path / "docs"
+        input_dir.mkdir()
+        (input_dir / "a.png").touch()
+        settings = {**_SETTINGS_DEFAULTS, "verbose": True}
+        mocker.patch("batch_ocr.cli.merged_settings", return_value=settings)
+        mocker.patch("batch_ocr.cli.process_one_file", return_value=4)
+        rc = main(["--config", cfg, str(input_dir)])
+        assert rc == 5
+        captured = capsys.readouterr().out
+        assert "[skip] failed processing" in captured
+
+    def test_dry_run_single_file_non_pdf(self, tmp_path, mocker, capsys):
+        cfg = str(tmp_path / "cfg.yaml")
+        png_file = tmp_path / "doc.png"
+        png_file.touch()
+        settings = {**_SETTINGS_DEFAULTS, "dry_run": True}
+        mocker.patch("batch_ocr.cli.merged_settings", return_value=settings)
+        rc = main(["--config", cfg, str(png_file), "-d"])
+        assert rc == 0
+        captured = capsys.readouterr().out
+        assert "[would-process]" in captured
+        assert "Would process:" in captured
+        assert "Total files: 1" in captured
+
+
+# -- remaining coverage gaps --------------------------------------------------
+
+
+class TestProcessOneFileNoPages:
+    def test_no_pages_returns_3(self, mocker, tmp_path):
+        input_file = tmp_path / "input.pdf"
+        input_file.touch()
+        output_file = tmp_path / "output.md"
+        mocker.patch("batch_ocr.cli.extract_pages_to_png", return_value=[])
+        rc = process_one_file(
+            input_path=input_file,
+            output_path=output_file,
+            model="test",
+            prompt="p",
+            endpoint="http://localhost:11434",
+            api_path="/api/chat",
+            api_token=None,
+            token_header="Authorization",
+            system_prompt=None,
+            timeout=30,
+            verbose=False,
+            continue_on_error=False,
+            pages_dir=None,
+        )
+        assert rc == 3
+
+    def test_no_pages_verbose(self, mocker, tmp_path, capsys):
+        input_file = tmp_path / "input.pdf"
+        input_file.touch()
+        output_file = tmp_path / "output.md"
+        mocker.patch("batch_ocr.cli.extract_pages_to_png", return_value=[])
+        rc = process_one_file(
+            input_path=input_file,
+            output_path=output_file,
+            model="test",
+            prompt="p",
+            endpoint="http://localhost:11434",
+            api_path="/api/chat",
+            api_token=None,
+            token_header="Authorization",
+            system_prompt=None,
+            timeout=30,
+            verbose=True,
+            continue_on_error=False,
+            pages_dir=None,
+        )
+        assert rc == 3
+
+
+class TestMainExtendedCoverage:
+    def test_invalid_extension_filter_returns_2(self, tmp_path, mocker):
+        cfg = str(tmp_path / "cfg.yaml")
+        pdf_file = tmp_path / "doc.pdf"
+        pdf_file.touch()
+        settings = {**_SETTINGS_DEFAULTS, "extensions": "docx"}
+        mocker.patch("batch_ocr.cli.merged_settings", return_value=settings)
+        rc = main(["--config", cfg, str(pdf_file)])
+        assert rc == 2
+
+    def test_dry_run_single_pdf_estimate_failure(self, tmp_path, mocker, capsys):
+        cfg = str(tmp_path / "cfg.yaml")
+        pdf_file = tmp_path / "doc.pdf"
+        pdf_file.touch()
+        settings = {**_SETTINGS_DEFAULTS, "dry_run": True}
+        mocker.patch("batch_ocr.cli.merged_settings", return_value=settings)
+        mocker.patch(
+            "batch_ocr.cli.estimate_pdf_pages",
+            side_effect=RuntimeError("corrupt"),
+        )
+        rc = main(["--config", cfg, str(pdf_file), "-d"])
+        assert rc == 0
+        captured = capsys.readouterr().out
+        assert "[warn]" in captured
+
+    def test_directory_dry_run_skips_md_file(self, tmp_path, mocker, capsys):
+        cfg = str(tmp_path / "cfg.yaml")
+        input_dir = tmp_path / "docs"
+        input_dir.mkdir()
+        (input_dir / "notes.md").touch()
+        settings = {**_SETTINGS_DEFAULTS, "dry_run": True}
+        mocker.patch("batch_ocr.cli.merged_settings", return_value=settings)
+        rc = main(["--config", cfg, str(input_dir), "-d"])
+        assert rc == 0
+        captured = capsys.readouterr().out
+        assert "[skip] markdown source file:" in captured
+
+    def test_directory_verbose_unsupported_ext(self, tmp_path, mocker, capsys):
+        cfg = str(tmp_path / "cfg.yaml")
+        input_dir = tmp_path / "docs"
+        input_dir.mkdir()
+        (input_dir / "data.csv").touch()
+        settings = {**_SETTINGS_DEFAULTS, "verbose": True}
+        mocker.patch("batch_ocr.cli.merged_settings", return_value=settings)
+        rc = main(["--config", cfg, str(input_dir)])
+        assert rc == 0
+        captured = capsys.readouterr().out
+        assert "[skip] unsupported extension:" in captured
+
+    def test_directory_dry_run_skips_existing_md(self, tmp_path, mocker, capsys):
+        cfg = str(tmp_path / "cfg.yaml")
+        input_dir = tmp_path / "docs"
+        input_dir.mkdir()
+        (input_dir / "scan.png").touch()
+        (input_dir / "scan-ocr.md").touch()
+        settings = {**_SETTINGS_DEFAULTS, "dry_run": True}
+        mocker.patch("batch_ocr.cli.merged_settings", return_value=settings)
+        rc = main(["--config", cfg, str(input_dir), "-d"])
+        assert rc == 0
+        captured = capsys.readouterr().out
+        assert "[skip] markdown exists:" in captured
+
+    def test_directory_dry_run_pdf_estimate_failure(self, tmp_path, mocker, capsys):
+        cfg = str(tmp_path / "cfg.yaml")
+        input_dir = tmp_path / "docs"
+        input_dir.mkdir()
+        (input_dir / "a.pdf").touch()
+        settings = {**_SETTINGS_DEFAULTS, "dry_run": True}
+        mocker.patch("batch_ocr.cli.merged_settings", return_value=settings)
+        mocker.patch(
+            "batch_ocr.cli.estimate_pdf_pages",
+            side_effect=RuntimeError("corrupt"),
+        )
+        rc = main(["--config", cfg, str(input_dir), "-d"])
+        assert rc == 0
+        captured = capsys.readouterr().out
+        assert "[warn]" in captured
+
+
+# -- _handle_sigint ----------------------------------------------------------
+
+
+class TestHandleSigint:
+    def test_raises_system_exit_130(self):
+        with pytest.raises(SystemExit) as exc_info:
+            _handle_sigint(2, None)
+        assert exc_info.value.code == 130

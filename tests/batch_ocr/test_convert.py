@@ -4,9 +4,12 @@ from pathlib import Path
 
 import pytest
 
+from PIL import UnidentifiedImageError
+
 from batch_ocr.convert import (
     _convert_svg_to_png,
     _convert_with_imagemagick,
+    _list_extracted_pngs,
     _to_png_path,
     extract_pages_to_png,
     image_to_png_pages,
@@ -235,3 +238,97 @@ class TestExtractPagesToPng:
 
         mock_img.assert_called_once_with(Path("/fake/photo.jpg"), tmp_path)
         assert result == expected
+
+
+class TestListExtractedPngs:
+    def test_returns_sorted_page_pngs(self, tmp_path):
+        (tmp_path / "page_0002.png").touch()
+        (tmp_path / "page_0001.png").touch()
+        (tmp_path / "other.txt").touch()
+        result = _list_extracted_pngs(tmp_path)
+        assert [p.name for p in result] == ["page_0001.png", "page_0002.png"]
+
+
+class TestConvertSvgToPngImportFailure:
+    def test_raises_when_cairosvg_unavailable(self, mocker, tmp_path):
+        mocker.patch.dict("sys.modules", {"cairosvg": None})
+        with pytest.raises(RuntimeError, match="cairosvg unavailable"):
+            _convert_svg_to_png(Path("/fake/drawing.svg"), tmp_path)
+
+
+class TestConvertWithImagemagickConvertBinary:
+    def test_uses_convert_when_magick_not_found(self, mocker, tmp_path):
+        mocker.patch(
+            "batch_ocr.convert.shutil.which",
+            side_effect=lambda cmd: "/usr/bin/convert" if cmd == "convert" else None,
+        )
+        mock_run = mocker.patch("batch_ocr.convert.subprocess.run")
+        mocker.patch(
+            "batch_ocr.convert._list_extracted_pngs",
+            return_value=[Path(tmp_path / "page_0000.png")],
+        )
+
+        result = _convert_with_imagemagick(Path("/fake/image.webp"), tmp_path)
+        cmd = mock_run.call_args[0][0]
+        assert cmd[0] == "/usr/bin/convert"
+
+    def test_no_pngs_produced_raises(self, mocker, tmp_path):
+        mocker.patch("batch_ocr.convert.shutil.which", return_value="/usr/bin/magick")
+        mocker.patch("batch_ocr.convert.subprocess.run")
+        mocker.patch("batch_ocr.convert._list_extracted_pngs", return_value=[])
+
+        with pytest.raises(RuntimeError, match="no PNG pages"):
+            _convert_with_imagemagick(Path("/fake/image.webp"), tmp_path)
+
+    def test_non_digit_stem_uses_enumerate_index(self, mocker, tmp_path):
+        mocker.patch("batch_ocr.convert.shutil.which", return_value="/usr/bin/magick")
+        mocker.patch("batch_ocr.convert.subprocess.run")
+        mocker.patch(
+            "batch_ocr.convert._list_extracted_pngs",
+            return_value=[Path(tmp_path / "page_abc.png")],
+        )
+
+        result = _convert_with_imagemagick(Path("/fake/image.webp"), tmp_path)
+        assert result[0].index == 1
+
+    def test_cleans_stale_pngs(self, mocker, tmp_path):
+        stale = tmp_path / "page_0001.png"
+        stale.touch()
+
+        mocker.patch("batch_ocr.convert.shutil.which", return_value="/usr/bin/magick")
+        mocker.patch("batch_ocr.convert.subprocess.run")
+        mocker.patch(
+            "batch_ocr.convert._list_extracted_pngs",
+            return_value=[Path(tmp_path / "page_0000.png")],
+        )
+
+        _convert_with_imagemagick(Path("/fake/image.webp"), tmp_path)
+        assert not stale.exists()
+
+
+class TestExtractPagesToPngFallback:
+    def test_non_svg_falls_back_to_imagemagick_on_pillow_error(self, mocker, tmp_path):
+        mocker.patch(
+            "batch_ocr.convert.image_to_png_pages",
+            side_effect=UnidentifiedImageError("bad"),
+        )
+        expected = [
+            PageImage(index=1, source_label="frame 1", png_path=tmp_path / "p.png")
+        ]
+        mock_im = mocker.patch(
+            "batch_ocr.convert._convert_with_imagemagick", return_value=expected
+        )
+        mocker.patch("batch_ocr.convert.shutil.which", return_value="/usr/bin/magick")
+
+        result = extract_pages_to_png(Path("/fake/image.heic"), tmp_path)
+        mock_im.assert_called_once()
+        assert result == expected
+
+    def test_vector_without_converter_raises(self, mocker, tmp_path):
+        mocker.patch(
+            "batch_ocr.convert.image_to_png_pages", side_effect=OSError("bad")
+        )
+        mocker.patch("batch_ocr.convert.shutil.which", return_value=None)
+
+        with pytest.raises(RuntimeError, match="Vector conversion dependency"):
+            extract_pages_to_png(Path("/fake/drawing.eps"), tmp_path)
