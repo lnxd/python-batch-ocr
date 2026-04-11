@@ -9,7 +9,7 @@ Converts PDF pages and image files into PNGs, sends each to an Ollama-compatible
 ## Installation
 
 ```bash
-uv tool install "git+ssh://git@github.com/lnxd/python-batch-ocr.git"
+uv tool install "git+https://github.com/lnxd/python-batch-ocr.git"
 ```
 
 Upgrade with `uv tool upgrade python-batch-ocr`. Requires Python 3.10 or newer.
