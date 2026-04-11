@@ -75,3 +75,4 @@ Copy `batch-ocr.example.yaml` to `~/.lnxd/batch-ocr.yaml` and customise. CLI fla
 - Vector formats (SVG, EPS, etc.) require ImageMagick or cairosvg installed separately.
 - Supported extensions are configurable via the YAML config file.
 - Tested on Linux and macOS.
+- Developed with assistance from AI coding tools.
