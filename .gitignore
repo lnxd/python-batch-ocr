@@ -7,3 +7,5 @@ build/
 .venv/
 .ruff_cache/
 *.egg
+.coverage
+.pytest_cache/
