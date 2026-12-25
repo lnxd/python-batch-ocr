@@ -71,7 +71,7 @@ Copy `batch-ocr.example.yaml` to `~/.lnxd/batch-ocr.yaml` and customise. CLI fla
 
 ## Notes and limitations
 
-- Existing Markdown outputs are skipped automatically (won't re-OCR).
+- Existing Markdown outputs are skipped automatically (won't re-OCR). Use `-o` to replace one.
 - Vector formats (SVG, EPS, etc.) require ImageMagick or cairosvg installed separately.
 - Supported extensions are configurable via the YAML config file.
 - Tested on Linux and macOS.

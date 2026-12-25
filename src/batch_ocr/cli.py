@@ -279,6 +279,11 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 "[info] --extensions is directory-only; ignoring for single-file input"
             )
+        if args.output is None:
+            existing_md = find_existing_markdown_output(input_path)
+            if existing_md is not None:
+                print(f"[skip] markdown exists: {existing_md} (use -o to choose an output)")
+                return 0
         if dry_run:
             ext = input_path.suffix.lower()
             print(f"[would-process] {input_path} -> {output_path}")
