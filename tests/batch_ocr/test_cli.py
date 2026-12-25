@@ -708,3 +708,49 @@ class TestHandleSigint:
         with pytest.raises(SystemExit) as exc_info:
             _handle_sigint(2, None)
         assert exc_info.value.code == 130
+
+
+# -- existing output -----------------------------------------------------------
+
+
+class TestExistingOutput:
+    @pytest.fixture()
+    def scan(self, tmp_path, tmp_png, mocker):
+        """A one page scan whose OCR result is "new text"."""
+        src = tmp_path / "scan.pdf"
+        src.touch()
+        mocker.patch("batch_ocr.cli.merged_settings", return_value=_SETTINGS_DEFAULTS)
+        mocker.patch(
+            "batch_ocr.cli.extract_pages_to_png",
+            return_value=[PageImage(1, "page 1", tmp_png)],
+        )
+        mocker.patch(
+            "batch_ocr.cli.ocr_one_page",
+            return_value=OcrResult(content="new text", input_tokens=1, output_tokens=1),
+        )
+        return src
+
+    @pytest.mark.parametrize("name", ["scan-ocr.md", "scan.md", "scan-ocr-en.md"])
+    def test_single_file_keeps_existing(self, scan, name, capsys):
+        existing = scan.with_name(name)
+        existing.write_text("corrected by hand")
+        rc = main([str(scan)])
+        assert rc == 0
+        assert existing.read_text() == "corrected by hand"
+        assert f"[skip] markdown exists: {existing}" in capsys.readouterr().out
+
+    def test_single_file_dry_run_reports_existing(self, scan, mocker, capsys):
+        scan.with_name("scan-ocr.md").touch()
+        settings = {**_SETTINGS_DEFAULTS, "dry_run": True}
+        mocker.patch("batch_ocr.cli.merged_settings", return_value=settings)
+        assert main([str(scan), "-d"]) == 0
+        out = capsys.readouterr().out
+        assert "[skip] markdown exists" in out
+        assert "[would-process]" not in out
+
+    # Worked before too, must not be caught by the skip
+    def test_output_flag_replaces_existing(self, scan):
+        existing = scan.with_name("scan-ocr.md")
+        existing.write_text("old text")
+        assert main([str(scan), "-o", str(existing)]) == 0
+        assert "new text" in existing.read_text()
