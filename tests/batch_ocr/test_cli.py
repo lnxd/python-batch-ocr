@@ -260,7 +260,7 @@ class TestProcessOneFile:
         rc = process_one_file(
             input_path=input_file, output_path=output_file, **_common_kwargs
         )
-        assert rc == 0
+        assert rc == 4
         assert output_file.exists()
         content = output_file.read_text()
         assert "OCR error" in content

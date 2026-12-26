@@ -24,6 +24,8 @@ from .constants import PROMPTS
 from .convert import extract_pages_to_png
 from .models import PageImage
 
+PAGE_ERROR_PREFIX = "**OCR error on "
+
 
 def _fmt(val: int | None) -> str:
     return str(val) if val is not None else "n/a"
@@ -95,6 +97,7 @@ def process_one_file(
             print(f"[info] extracted page PNGs to {local_pages_dir}")
 
         results: list[tuple[PageImage, str]] = []
+        failed_pages = 0
         total_input_tokens = 0
         total_output_tokens = 0
         has_any_input_tokens = False
@@ -129,8 +132,9 @@ def process_one_file(
                             file=sys.stderr,
                         )
                         return 4
+                    failed_pages += 1
                     results.append(
-                        (page, f"**OCR error on {page.source_label}:** `{exc}`")
+                        (page, f"{PAGE_ERROR_PREFIX}{page.source_label}:** `{exc}`")
                     )
                     continue
 
@@ -174,6 +178,13 @@ def process_one_file(
         if pages_dir:
             print(f"kept page PNGs: {local_pages_dir}")
 
+        if failed_pages:
+            print(
+                f"error: OCR failed on {failed_pages} of {len(pages)} page(s): {input_path}",
+                file=sys.stderr,
+            )
+            return 4
+
     finally:
         if temp_dir is not None:
             temp_dir.cleanup()
@@ -198,6 +209,14 @@ def find_existing_markdown_output(src: Path) -> Path | None:
         if candidate.exists():
             return candidate
     return None
+
+
+def has_failed_pages(markdown_path: Path) -> bool:
+    try:
+        text = markdown_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return any(line.startswith(PAGE_ERROR_PREFIX) for line in text.splitlines())
 
 
 def estimate_pdf_pages(path: Path) -> int:
@@ -281,6 +300,9 @@ def main(argv: list[str] | None = None) -> int:
             )
         if args.output is None:
             existing_md = find_existing_markdown_output(input_path)
+            if existing_md is not None and has_failed_pages(existing_md):
+                print(f"[skip] markdown has failed pages, delete to retry: {existing_md}")
+                return 0 if dry_run else 4
             if existing_md is not None:
                 print(f"[skip] markdown exists: {existing_md} (use -o to choose an output)")
                 return 0
@@ -361,6 +383,10 @@ def main(argv: list[str] | None = None) -> int:
 
         out_md = generated_markdown_path(src)
         existing_md = find_existing_markdown_output(src)
+        if existing_md is not None and has_failed_pages(existing_md):
+            failed += 1
+            print(f"[skip] markdown has failed pages, delete to retry: {existing_md}")
+            continue
         if existing_md is not None:
             skipped_existing += 1
             if dry_run or verbose:

@@ -51,7 +51,7 @@ batch-ocr -d /path/to/scans/
 | `-e`, `--extensions` | Filter by extension, e.g. `pdf,png` |
 | `-d`, `--dry-run` | Plan only — no writes, no OCR calls |
 | `-n`, `--skip-non-english` | Skip files with non-ASCII letters in path |
-| `--continue-on-error` | Keep going if a page fails |
+| `--continue-on-error` | Keep going if a page fails (the file still counts as failed) |
 | `-v`, `--verbose` | Verbose progress and token stats |
 
 ## Configuration
@@ -72,6 +72,7 @@ Copy `batch-ocr.example.yaml` to `~/.lnxd/batch-ocr.yaml` and customise. CLI fla
 ## Notes and limitations
 
 - Existing Markdown outputs are skipped automatically (won't re-OCR). Use `-o` to replace one.
+- Outputs with failed pages are kept and reported as failed until you delete or replace them.
 - Vector formats (SVG, EPS, etc.) require ImageMagick or cairosvg installed separately.
 - Supported extensions are configurable via the YAML config file.
 - Tested on Linux and macOS.
