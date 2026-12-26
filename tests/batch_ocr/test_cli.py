@@ -754,3 +754,67 @@ class TestExistingOutput:
         existing.write_text("old text")
         assert main([str(scan), "-o", str(existing)]) == 0
         assert "new text" in existing.read_text()
+
+
+# -- failed pages --------------------------------------------------------------
+
+
+class TestFailedPages:
+    @pytest.fixture()
+    def incomplete(self, tmp_path, tmp_png, mocker):
+        """A folder with a three page scan, of which page 2 has just failed."""
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        (docs / "scan.pdf").touch()
+        settings = {**_SETTINGS_DEFAULTS, "continue_on_error": True}
+        mocker.patch("batch_ocr.cli.merged_settings", return_value=settings)
+        mocker.patch(
+            "batch_ocr.cli.extract_pages_to_png",
+            return_value=[PageImage(i, f"page {i}", tmp_png) for i in (1, 2, 3)],
+        )
+        page = OcrResult(content="text", input_tokens=1, output_tokens=1)
+        ocr = mocker.patch("batch_ocr.cli.ocr_one_page")
+        ocr.side_effect = [page, RuntimeError("timed out"), page]
+        assert main([str(docs)]) == 5
+        ocr.side_effect = None
+        ocr.return_value = page
+        ocr.reset_mock()
+        return docs / "scan-ocr.md"
+
+    def test_good_pages_are_written(self, incomplete):
+        content = incomplete.read_text()
+        assert content.count("text") == 2
+        assert "**OCR error on page 2:**" in content
+
+    @pytest.mark.parametrize("target, code", [("", 5), ("scan.pdf", 4)])
+    def test_next_run_still_fails_and_keeps_file(self, incomplete, target, code, capsys):
+        edited = "corrected by hand\n" + incomplete.read_text()
+        incomplete.write_text(edited)
+        assert main([str(incomplete.parent / target)]) == code
+        assert incomplete.read_text() == edited
+        assert "has failed pages" in capsys.readouterr().out
+
+    def test_retried_once_deleted(self, incomplete):
+        incomplete.unlink()
+        assert main([str(incomplete.parent)]) == 0
+        assert incomplete.read_text().count("text") == 3
+
+    def test_output_flag_replaces_incomplete(self, incomplete):
+        scan = incomplete.with_name("scan.pdf")
+        assert main([str(scan), "-o", str(incomplete)]) == 0
+        assert "OCR error" not in incomplete.read_text()
+
+    # Worked before too, must not be counted as failed
+    def test_other_existing_files_are_plain_skips(self, tmp_path, mocker):
+        mocker.patch("batch_ocr.cli.merged_settings", return_value=_SETTINGS_DEFAULTS)
+        for name in ("a.png", "b.png", "c.png"):
+            (tmp_path / name).touch()
+        (tmp_path / "a-ocr.md").write_text("mentions **OCR error on page 2:** in passing")
+        (tmp_path / "b-ocr.md").write_bytes(b"caf\xe9")
+        (tmp_path / "c-ocr.md").mkdir()
+        assert main([str(tmp_path)]) == 0
+
+    def test_dry_run_with_incomplete_returns_0(self, incomplete, mocker):
+        settings = {**_SETTINGS_DEFAULTS, "dry_run": True}
+        mocker.patch("batch_ocr.cli.merged_settings", return_value=settings)
+        assert main([str(incomplete.with_name("scan.pdf")), "-d"]) == 0
